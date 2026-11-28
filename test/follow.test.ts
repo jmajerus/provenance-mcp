@@ -1,0 +1,149 @@
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Follower } from '../src/follow.js';
+import { createApp } from '../src/server.js';
+import { Store } from '../src/store.js';
+
+const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
+
+type Term = { id: string; slug: string; label: string; altLabels: string[]; status: string; depth: number; broader: string[]; scheme: string; links: never[] };
+const term = (id: string, slug: string, label: string, depth: number, broader: string[] = []): Term =>
+  ({ id, slug, label, altLabels: [], status: 'active', depth, broader, scheme: 'generative-systems', links: [] });
+
+let state: { log: string; version: number; terms: Term[] };
+let changes: { n: number; kind: string; terms: string[] }[];
+const reports: Record<string, unknown>[] = [];
+let down = false;
+let fake: Server; let fakeBase: string;
+
+beforeEach(() => {
+  state = { log: 'log-1', version: 10, terms: [term('p-cursor', 'cursor', 'Cursor', 0), term('s-cursor', 'cursor', 'Cursor', 1, ['p-cursor'])] };
+  changes = []; reports.length = 0; down = false;
+});
+
+before(async () => {
+  fake = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    res.setHeader('content-type', 'application/json');
+    if (down) { res.statusCode = 503; return res.end('{}'); }
+    if (url.pathname === '/api/state') return res.end(JSON.stringify(state));
+    if (url.pathname === '/api/changes') {
+      const since = Number(url.searchParams.get('since'));
+      return res.end(JSON.stringify({ log: state.log, version: state.version, changes: changes.filter(c => c.n > since) }));
+    }
+    if (url.pathname === '/api/subscribers/provenance-mcp/progress') {
+      let raw = ''; for await (const c of req) raw += c;
+      reports.push(JSON.parse(raw)); return res.end('{}');
+    }
+    if (url.pathname === '/api/proposals') {
+      let raw = ''; for await (const c of req) raw += c;
+      const body = JSON.parse(raw) as { label: string; slug: string; broader: string };
+      state.version += 1;
+      const added = { ...term('s-new', body.slug, body.label, 1, [body.broader]), status: 'provisional' };
+      state.terms.push(added);
+      changes.push({ n: state.version, kind: 'added', terms: ['s-new'] });
+      res.statusCode = 201;
+      return res.end(JSON.stringify({ id: 's-new', slug: body.slug, status: 'provisional', change: state.version, term: added }));
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise<void>(r => fake.listen(0, '127.0.0.1', r));
+  fakeBase = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+});
+after(() => fake.close());
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'follow-'));
+  const store = new Store(':memory:');
+  const runtimeTablePath = join(dir, 'runtime.json');
+  let changed = 0;
+  const follower = new Follower({ store, baseUrl: fakeBase, baseTablePath, runtimeTablePath, onTableChanged: () => { changed += 1; } });
+  const table = () => JSON.parse(readFileSync(runtimeTablePath, 'utf8'));
+  return { store, follower, runtimeTablePath, table, changes: () => changed };
+}
+
+test('bootstrap snapshots the scheme, writes the runtime table and registers', async () => {
+  const { follower, table } = setup();
+  await follower.tick();
+  const t = table();
+  assert.deepEqual(t.systems.map((s: { slug: string }) => s.slug), ['cursor']);
+  assert.deepEqual(t.sources.generativeSystems, { version: 10, log: 'log-1', followed: true });
+  assert.ok(t.models.length > 1000, 'models come from the committed table');
+  assert.ok(t.clients.length > 0, 'client rules come from the committed table');
+  assert.deepEqual(reports.at(-1), { log: 'log-1', through: 10, label: 'provenance-mcp', schemes: ['generative-systems'] });
+  assert.equal(follower.status().through, 10);
+});
+
+test('a new system flows into the table; an idle tick is a heartbeat', async () => {
+  const { follower, table, changes: tableChanges } = setup();
+  await follower.tick();
+  state.version = 11; state.terms.push(term('s-nova', 'nova', 'Nova', 1, ['p-cursor']));
+  changes.push({ n: 11, kind: 'added', terms: ['s-nova'] });
+  await follower.tick();
+  assert.deepEqual(table().systems.map((s: { slug: string }) => s.slug), ['cursor', 'nova']);
+  assert.equal(follower.status().through, 11);
+  const before = tableChanges();
+  state.version = 12;
+  await follower.tick();
+  assert.equal(follower.status().through, 12);
+  assert.equal(tableChanges(), before, 'no rewrite when nothing in the scheme changed');
+  assert.equal(reports.at(-1)?.through, 12);
+});
+
+test('a replaced database resnapshots and reports reset', async () => {
+  const { follower } = setup();
+  await follower.tick();
+  state.log = 'log-2'; state.version = 3;
+  await follower.tick();
+  assert.deepEqual([follower.status().log, follower.status().through], ['log-2', 3]);
+  assert.equal(reports.at(-1)?.reset, true);
+});
+
+test('a system slug change is held, then resolved by the owner', async () => {
+  const { follower, table } = setup();
+  await follower.tick();
+  state.version = 11; state.terms[1] = { ...state.terms[1], slug: 'cursor-ide' };
+  changes.push({ n: 11, kind: 'slugged', terms: ['s-cursor'] });
+  await follower.tick();
+  const held = follower.status();
+  assert.deepEqual([held.through, held.blocked?.code, held.blocked?.at], [10, 'slug-change', 11]);
+  assert.equal((reports.at(-1)?.blocked as { code: string }).code, 'slug-change');
+  assert.equal(table().systems[0].slug, 'cursor', 'held changes are not applied');
+  await follower.resolveHold();
+  assert.deepEqual([follower.status().through, follower.status().blocked], [11, null]);
+  assert.equal(table().systems[0].slug, 'cursor-ide');
+  assert.equal(reports.at(-1)?.blocked, undefined);
+});
+
+test('terminology-mcp down: the error is kept, nothing throws', async () => {
+  const { follower } = setup();
+  down = true;
+  await follower.tick();
+  assert.match(String(follower.status().lastError), /503/);
+});
+
+test('proposal fast path: the new system is in the table and the sighting identifies it at once', async () => {
+  const { store, follower, runtimeTablePath } = setup();
+  await follower.tick();
+  const app = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, terminologyUrl: fakeBase, follower });
+  await new Promise<void>(r => app.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
+  const post = (path: string, body: object) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  await post('/api/sightings', { name: 'nova-agent-cli' });
+  await post('/api/sightings/nova-agent-cli/review', { status: 'newSystem' });
+  const res = await post('/api/sightings/nova-agent-cli/propose', { label: 'Nova Agent', provider: 'cursor', slug: 'nova-agent' });
+  assert.equal(res.status, 200);
+  const s = store.getSighting('nova-agent-cli');
+  assert.deepEqual([s?.status, s?.system], ['altLabel', 'nova-agent']);
+  const stamped = await (await post('/api/stamp', { app: 't', creditWorthy: true, frame: { clientInfo: { name: 'nova-agent-cli' } } })).json() as
+    { client: { system: string; via: string }; provenance: { contributors: unknown[] } };
+  assert.deepEqual([stamped.client.system, stamped.client.via], ['nova-agent', 'reviewedName']);
+  assert.deepEqual(stamped.provenance.contributors, ['Nova Agent']);
+  app.close();
+});

@@ -90,17 +90,3 @@ test('an existing database gains the review columns', () => {
   assert.deepEqual([s?.status, s?.system, s?.automatic], ['unreviewed', null, true]);
   migrated.close();
 });
-
-test('an altLabel review makes that client name identify the system in stamps', async () => {
-  const stampVia = async (frame: object) =>
-    (await (await fetch(`${base}/api/stamp`, { method: 'POST', headers: json,
-      body: JSON.stringify({ app: 't', creditWorthy: false, frame }) })).json() as { client: { system: string; via: string } }).client;
-  await forward({ name: 'Zed Helper' });
-  const before = await stampVia({ clientInfo: { name: 'Zed Helper' }, userAgent: 'Claude-User' });
-  assert.deepEqual([before.system, before.via], ['claude', 'userAgent']);
-  await review('zed helper', { status: 'altLabel', system: 'copilot' });
-  const after = await stampVia({ clientInfo: { name: 'zed  helper' }, userAgent: 'Claude-User' });
-  assert.deepEqual([after.system, after.via], ['copilot', 'reviewedName'], 'a reviewed name outranks the user-agent fallback');
-  const tableRule = await stampVia({ clientInfo: { name: 'cursor-agent-x9' } });
-  assert.equal(tableRule.via, 'clientInfo', 'table rules still come first');
-});

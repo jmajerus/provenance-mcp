@@ -420,12 +420,20 @@ sighting.
     recognises clients by slug today (slug = CC client id); other raw ids
     follow this rule. Agreed with terminology-mcp, 2026-11-28.
 
-  - `newSystem` flags the sighting for John, who adds the system to
-    `generative-systems` by hand in terminology-mcp's editor. Additions are
-    rare and entirely under his control, so provenance-mcp proposes nothing
-    automatically (John, 2026-11-28). `generative-systems` keeps
-    `proposalSource` required. After the table is rebuilt, the sighting is
-    reviewed as `altLabel` for the new system.
+  - `newSystem` can be proposed with `POST /api/sightings/{key}/propose`. It
+    is never automatic: a reviewer marks the sighting, then proposes it.
+    - The proposal creates a provisional term under the provider, by stable
+      id, with the sighting as evidence. Evidence is kept under
+      terminology-mcp's 4 KiB limit: distinct names and titles, the latest
+      versions and user agents with totals, dates, the count, the review note,
+      and a pointer to the full sighting.
+    - provenance-mcp then pulls the new system into its table straight away
+      and marks the sighting `altLabel` for it, so the raw client name
+      identifies it at once.
+    - John confirms, edits or merges the provisional term in the editor. A
+      wrong one is merged, not retired, because retired terms still match.
+    - This needs `generative-systems` to have `proposalSource: optional`
+      (approved by John, 2026-11-28). John can still add systems by hand.
 - **Review,** in the central editor, or today with
   `POST /api/sightings/{key}/review`. Each sighting gets one of three outcomes:
   - **new system:** John adds it to `generative-systems` by hand;
@@ -565,16 +573,33 @@ open question 1.
 
 ## Following `generative-systems`
 
-provenance-mcp subscribes to terminology-mcp as `provenance-mcp`:
+provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
+(`src/follow.ts`, every 5 minutes, and `POST /api/follow/tick` on demand):
 
-- bootstrap from `/api/state?scheme=generative-systems`;
-- on each tick, fetch `/api/changes?since=N&scheme=generative-systems`;
-- report progress to `/api/subscribers/provenance-mcp/progress`;
-- resnapshot when the `log` id changes.
+- **Bootstrap** from `/api/state?scheme=generative-systems`, and take a new
+  snapshot when the `log` id changes. Progress is then reported with
+  `reset: true`.
+- **Each tick** fetches `/api/changes?since=N&scheme=generative-systems`.
+  The scheme is small, so any change triggers a fresh snapshot rather than
+  applying changes one by one.
+- **Runtime table:** the service serves the committed table (models, overlay,
+  client rules, credit templates) with systems and providers taken from the
+  live snapshot. The result is written to the state directory
+  (`match-table.runtime.json`) and re-derived on start, so a deploy that
+  ships new models or rules keeps the live systems. `sources.generativeSystems`
+  carries the followed version, and sightings are reclassified when the table
+  changes.
+- **Held changes:** a system's `slugged` change, since slugs are client ids
+  and frozen once published, and `scheme-deleted`. They are reported as
+  `blocked`, and nothing is applied until John decides;
+  `POST /api/follow/resolve` then accepts the current state.
+- **Progress** goes to `/api/subscribers/provenance-mcp/progress` on every
+  tick, which doubles as the heartbeat. `GET /api/follow` shows the cursor,
+  the last tick, the last error and any hold.
 
-A new table is generated when the scheme, the models.dev snapshot or the
-overlay changes. Details are in
-[handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md).
+The committed table (models.dev snapshot, overlay, client rules) is still
+regenerated with `scripts/build_match_table.py` and shipped with a deploy.
+Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md).
 
 ## Out of scope here
 
@@ -601,7 +626,8 @@ overlay changes. Details are in
 | 2026-11-27 | Agents get one tool, `probe_mcp_client`, moved from CC, for calibrating client identification. Stamping is never an agent tool call. |
 | 2026-11-28 | Provenance is a service, not an embedded package. Write servers that agents connect to directly call `POST /api/stamp`. Read-only apps and portal-fronted servers don't stamp. A self-hosted aggregating portal was rejected. |
 | 2026-11-28 | Client identification ranks the Access-attested OAuth redirect URI first, then clientInfo, `_meta` keys and user agent. |
-| 2026-11-28 | New systems are added to `generative-systems` by hand, never proposed automatically. Raw client ids map to systems in provenance-mcp, never as vocabulary alternative labels. |
+| 2026-11-28 | Raw client ids map to systems in provenance-mcp, never as vocabulary alternative labels. A reviewed `newSystem` may be proposed (explicitly, never automatically) as a provisional term. `generative-systems` gets `proposalSource: optional`. John confirms in the editor. |
+| 2026-11-28 | provenance-mcp follows `generative-systems` and serves a runtime table with live systems. |
 
 ## Open questions
 
