@@ -3,7 +3,7 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 710,
+   "version": 717,
    "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
   },
   "modelsDev": {
@@ -23,6 +23,12 @@
   {
    "slug": "anthropic",
    "label": "Anthropic",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "cline",
+   "label": "Cline",
    "altLabels": [],
    "status": "active"
   },
@@ -59,6 +65,12 @@
   {
    "slug": "microsoft",
    "label": "Microsoft",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "moonshotai",
+   "label": "Moonshot AI",
    "altLabels": [],
    "status": "active"
   },
@@ -139,6 +151,30 @@
    ]
   },
   {
+   "slug": "cline",
+   "label": "Cline",
+   "altLabels": [],
+   "status": "active",
+   "provider": "cline",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q139387331",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://cline.bot/",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/cline/cline",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
+  {
    "slug": "codex",
    "label": "Codex",
    "altLabels": [],
@@ -169,6 +205,28 @@
    "sets": [
     "agent-harnesses",
     "chat-assistants"
+   ]
+  },
+  {
+   "slug": "copilot-cli",
+   "label": "Copilot CLI",
+   "altLabels": [
+    "GitHub Copilot CLI"
+   ],
+   "status": "active",
+   "provider": "microsoft",
+   "links": [
+    {
+     "uri": "https://github.com/features/copilot/cli",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/github/copilot-cli",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
    ]
   },
   {
@@ -273,6 +331,22 @@
    ],
    "sets": [
     "agent-harnesses"
+   ]
+  },
+  {
+   "slug": "kimi",
+   "label": "Kimi",
+   "altLabels": [],
+   "status": "active",
+   "provider": "moonshotai",
+   "links": [
+    {
+     "uri": "https://www.kimi.com/",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "chat-assistants"
    ]
   },
   {
@@ -51553,6 +51627,12 @@
    "system": "deepseek-harness",
    "nameEquals": [
     "dsh-mcp-client"
+   ]
+  },
+  {
+   "system": "cline",
+   "nameEquals": [
+    "Cline"
    ]
   },
   {

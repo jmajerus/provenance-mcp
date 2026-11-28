@@ -175,3 +175,12 @@ test('vocabulary v710: Grok and Perplexity are systems; provider names and alt l
   assert.deepEqual([cursorGrok.system.slug, cursorGrok.model.id], ['cursor', 'xai/grok-4.7'], 'Grok as a model under Cursor is unchanged');
   assert.deepEqual(table.systemsBySlug.get('copilot')?.sets, ['agent-harnesses', 'chat-assistants']);
 });
+
+test('vocabulary v717: Cline by client name; Copilot CLI and Kimi by written name only', async () => {
+  const { resolve } = await import('../src/rules/resolve.js');
+  assert.equal(identify(table, { clientInfo: { name: 'Cline', version: '3.40.0' } }).system, 'cline');
+  assert.equal(resolve(table, 'GitHub Copilot CLI').system.slug, 'copilot-cli');
+  assert.equal(resolve(table, 'Copilot CLI').system.slug, 'copilot-cli');
+  assert.equal(resolve(table, 'Kimi').system.slug, 'kimi');
+  assert.equal(identify(table, { clientInfo: { name: 'kimi-code' } }).system, null, 'Kimi Code CLI is not kimi');
+});

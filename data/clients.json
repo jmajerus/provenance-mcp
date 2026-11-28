@@ -108,6 +108,13 @@
       "note": "From DeepSeek Harness's source (packages/mcp/mcp-client/src/connection.ts), not yet observed live. Version is hard-coded 0.0.1. The npm package deepseek-cli is an unrelated third-party tool: never map it here."
     },
     {
+      "system": "cline",
+      "nameEquals": [
+        "Cline"
+      ],
+      "note": "From Cline's source (apps/vscode/src/services/mcp/McpHub.ts): exactly 'Cline' with the extension's real version. Not yet observed live. Copilot CLI (copilot-cli) has no rule yet: probe its first connection; it must not fall under copilot's Visual Studio Code fingerprint. Kimi Code CLI is not the kimi system."
+    },
+    {
       "system": "claude",
       "userAgentEquals": [
         "Claude-User"
