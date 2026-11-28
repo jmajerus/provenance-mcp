@@ -16,7 +16,18 @@ const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(
  * Claims that can say which application or OAuth client a token was issued to. Never the user:
  * sub, email, name, ip, country, identity and custom claims are reduced to their names only.
  */
-const CLIENT_CLAIMS = ['aud', 'azp', 'client_id', 'cid', 'type', 'iss', 'service_token_id', 'common_name'];
+const CLIENT_CLAIMS = ['aud', 'azp', 'client_id', 'cid', 'type', 'iss', 'service_token_id', 'common_name', 'policy_id'];
+/** Inside an object claim such as `oauth`: fields that describe the OAuth client, not the user. */
+const OAUTH_CLIENT_FIELDS = ['client_id', 'client_name', 'azp', 'redirect_uri', 'redirect_uris', 'scope', 'grant_type',
+  'software_id', 'software_version'];
+
+function describeObjectClaim(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { type: Array.isArray(value) ? 'array' : typeof value };
+  const v = value as Record<string, unknown>;
+  const fields: Record<string, unknown> = {};
+  for (const name of OAUTH_CLIENT_FIELDS) if (name in v) fields[name] = v[name];
+  return { keys: Object.keys(v).sort(), fields };
+}
 
 /**
  * Decode the Access assertion's payload without verifying it. The route has already verified it,
@@ -29,6 +40,7 @@ export function describeAccessAssertion(token: string | undefined): ProbeRecord[
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
     const claims: Record<string, unknown> = {};
     for (const name of CLIENT_CLAIMS) if (name in payload) claims[name] = payload[name];
+    if ('oauth' in payload) claims.oauth = describeObjectClaim(payload.oauth);
     return { claimNames: Object.keys(payload).sort(), claims };
   } catch { return null; }
 }
