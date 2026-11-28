@@ -3,7 +3,7 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 728,
+   "version": 732,
    "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
   },
   "modelsDev": {
@@ -120,6 +120,47 @@
   }
  ],
  "systems": [
+  {
+   "slug": "antigravity",
+   "label": "Google Antigravity",
+   "altLabels": [
+    "Antigravity"
+   ],
+   "status": "active",
+   "provider": "google",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q136827654",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://antigravity.google/",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
+   "slug": "antigravity-cli",
+   "label": "Antigravity CLI",
+   "altLabels": [
+    "agy"
+   ],
+   "status": "active",
+   "provider": "google",
+   "links": [
+    {
+     "uri": "https://antigravity.google/product/antigravity-cli",
+     "match": "homepage"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
   {
    "slug": "chatgpt",
    "label": "ChatGPT",

@@ -42,7 +42,8 @@
       "metaKeys": [
         "vscode.conversationId",
         "vscode.requestId"
-      ]
+      ],
+      "note": "Copilot in VS Code. Caution: VS Code forks (Google Antigravity, Cursor) may send 'Visual Studio Code' or vscode.* meta keys; probe them and add a specific rule above this one if so. Antigravity and Antigravity CLI (agy) client names are unknown as of 2026-11-28."
     },
     {
       "system": "gemini-cli",

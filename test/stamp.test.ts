@@ -215,3 +215,11 @@ test('vocabulary v726: Continue, OpenClaw and Hermes Agent client names (from so
   assert.equal(resolve(table, 'Continue.dev').system.slug, 'continue');
   assert.equal(resolve(table, 'Hermes').system.slug, null, 'Hermes alone is a model family, not the agent');
 });
+
+test('vocabulary v732: Antigravity and agy are unbound Google systems', async () => {
+  const { resolve } = await import('../src/rules/resolve.js');
+  assert.equal(resolve(table, 'agy').system.slug, 'antigravity-cli');
+  assert.equal(resolve(table, 'Antigravity').system.slug, 'antigravity');
+  assert.deepEqual(resolve(table, 'Google Antigravity (claude-opus-5-5)').warnings, [], 'not provider-bound');
+  assert.deepEqual(resolve(table, 'Antigravity CLI (claude-opus-5-5)').warnings, []);
+});
