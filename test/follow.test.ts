@@ -16,14 +16,15 @@ type Term = { id: string; slug: string; label: string; altLabels: string[]; stat
 const term = (id: string, slug: string, label: string, depth: number, broader: string[] = []): Term =>
   ({ id, slug, label, altLabels: [], status: 'active', depth, broader, scheme: 'generative-systems', links: [] });
 
-let state: { log: string; version: number; terms: Term[] };
+let state: { log: string; version: number; terms: Term[]; sets?: { scheme: string; slug: string; members: string[] }[] };
 let changes: { n: number; kind: string; terms: string[] }[];
 const reports: Record<string, unknown>[] = [];
 let down = false;
 let fake: Server; let fakeBase: string;
 
 beforeEach(() => {
-  state = { log: 'log-1', version: 10, terms: [term('p-cursor', 'cursor', 'Cursor', 0), term('s-cursor', 'cursor', 'Cursor', 1, ['p-cursor'])] };
+  state = { log: 'log-1', version: 10, terms: [term('p-cursor', 'cursor', 'Cursor', 0), term('s-cursor', 'cursor', 'Cursor', 1, ['p-cursor'])],
+    sets: [{ scheme: 'generative-systems', slug: 'agent-harnesses', members: ['s-cursor'] }] };
   changes = []; reports.length = 0; down = false;
 });
 
@@ -73,6 +74,7 @@ test('bootstrap snapshots the scheme, writes the runtime table and registers', a
   await follower.tick();
   const t = table();
   assert.deepEqual(t.systems.map((s: { slug: string }) => s.slug), ['cursor']);
+  assert.deepEqual(t.systems[0].sets, ['agent-harnesses'], 'explicit collections come along');
   assert.deepEqual(t.sources.generativeSystems, { version: 10, log: 'log-1', followed: true });
   assert.ok(t.models.length > 1000, 'models come from the committed table');
   assert.ok(t.clients.length > 0, 'client rules come from the committed table');

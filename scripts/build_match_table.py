@@ -43,15 +43,24 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         raise SystemExit("no generative-systems terms in state")
     by_id = {t["id"]: t for t in terms}
     providers = sorted(
-        ({"slug": t["slug"], "label": t["label"], "status": t["status"]} for t in terms if t["depth"] == 0),
+        ({"slug": t["slug"], "label": t["label"], "altLabels": t.get("altLabels", []), "status": t["status"]}
+         for t in terms if t["depth"] == 0),
         key=lambda p: p["slug"])
+    # Explicit concept sets (kinds such as chat-assistants, agent-harnesses): informational, per product.
+    sets_by_term = {}
+    for st in state.get("sets", []):
+        if st.get("scheme") != "generative-systems":
+            continue
+        for member in st.get("members") or []:
+            sets_by_term.setdefault(member, []).append(st["slug"])
     systems = []
     for t in terms:
         if t["depth"] != 1:
             continue
         parent = by_id[t["broader"][0]]["slug"] if t["broader"] else None
         systems.append({"slug": t["slug"], "label": t["label"], "altLabels": t["altLabels"],
-                        "status": t["status"], "provider": parent, "links": t["links"]})
+                        "status": t["status"], "provider": parent, "links": t["links"],
+                        "sets": sorted(sets_by_term.get(t["id"], []))})
     systems.sort(key=lambda s: s["slug"])
 
     missing = [m for m in MAKERS if m not in models_dev]

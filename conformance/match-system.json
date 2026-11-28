@@ -83,6 +83,12 @@
       "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": ["providerNotContributor"] }
     },
     {
+      "id": "provider-alt-label-never-matches",
+      "note": "A provider's alternative label is a provider name too (fixture: Zhipu AI on z-ai).",
+      "input": { "contributor": "zhipu ai" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": ["providerNotContributor"] }
+    },
+    {
       "id": "provider-with-tail",
       "note": "The provider warning replaces the unknown-tail warning; the model is still resolved.",
       "input": { "contributor": "OpenAI (gpt-6-sol)" },

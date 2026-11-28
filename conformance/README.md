@@ -5,7 +5,9 @@ provenance rules must pass them: the TypeScript package here, iasp-build's
 Python port, and any later one. If [../docs/DESIGN.md](../docs/DESIGN.md)
 and a fixture disagree, the fixture wins and the prose gets fixed.
 
-Fixture set version: **1** (2026-11-27). Match table schema: **1**.
+Fixture set version: **2** (2026-11-28; set 1 was 2026-11-27). Match table schema: **1**.
+
+Set 2 adds provider alternative labels (`providers[].altLabels`), which count as provider names.
 
 ## Files
 
@@ -32,6 +34,7 @@ Entries with `"fixture": true` are synthetic and exist only to exercise a rule:
 
 - `fixture-retired`: a retired system with alternative labels;
 - `fixture-shared-1`: a bare id listed under two makers.
+- the alternative label "Zhipu AI" on the `z-ai` provider (set 2).
 
 Refreshing the table is a breaking change to the fixture set.
 
@@ -84,7 +87,7 @@ For a contributor `name`:
    step 1, that system matches.
 3. Otherwise the system is unresolved:
    - if `N(base)` (or `N(name)` when there's no tail) equals a provider's
-     label or slug, add `providerNotContributor`;
+     label, one of its `altLabels`, or its slug, add `providerNotContributor`;
    - else, if there was a tail, add `generativeTailUnknownName`.
 
 Only systems match: providers never do, and a slug is not a label.

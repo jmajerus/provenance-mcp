@@ -164,3 +164,14 @@ test('Qwen Code and DeepSeek Harness client names (from their source)', () => {
   const r = stamp(table, { frame: { clientInfo: { name: 'dsh-mcp-client' } }, provenance: null, creditWorthy: true });
   assert.deepEqual(r.provenance.contributors, ['DeepSeek Harness']);
 });
+
+test('vocabulary v710: Grok and Perplexity are systems; provider names and alt labels never are', async () => {
+  const { resolve } = await import('../src/rules/resolve.js');
+  assert.equal(resolve(table, 'Grok').system.slug, 'grok');
+  assert.equal(resolve(table, 'Perplexity').system.slug, 'perplexity', 'the depth-1 system, not the provider');
+  assert.deepEqual(resolve(table, 'Perplexity AI').warnings, ['providerNotContributor']);
+  assert.deepEqual(resolve(table, 'SpaceX Super Intelligence').warnings, ['providerNotContributor']);
+  const cursorGrok = resolve(table, 'Cursor (Grok 4.7)');
+  assert.deepEqual([cursorGrok.system.slug, cursorGrok.model.id], ['cursor', 'xai/grok-4.7'], 'Grok as a model under Cursor is unchanged');
+  assert.deepEqual(table.systemsBySlug.get('copilot')?.sets, ['agent-harnesses', 'chat-assistants']);
+});

@@ -116,7 +116,7 @@ Match case-insensitively, after trimming:
 
 Rules:
 
-- **Only depth-1 terms (systems) match.** Providers never match, so a contributor named "Anthropic" stays human.
+- **Only depth-1 terms (systems) match.** Providers never match, so a contributor named "Anthropic" stays human. That includes a provider's alternative labels, e.g. xAI's "SpaceX Super Intelligence" (fixture set 2).
 - **Retired systems still match.** The match set includes them, and `status` is reported.
 - **Renames keep the old label as an alt label,** so stored credits keep matching.
 - Slugs are unique only within a depth. `cursor` and `kilo-code` are both a provider and a system.
@@ -515,6 +515,12 @@ consumers vendor it or cache it for offline use.
   a qualified id and to detect a bare id that exists only under resellers.
 - **Versions:** consumers log `sources`, so every build or stamp records which
   vocabulary it matched against. `schema` changes only on a breaking change.
+- **`providers[].altLabels`** and **`systems[].sets`** (additive in schema 1,
+  2026-11-28). `sets` lists the explicit `generative-systems` collections a
+  product belongs to: `chat-assistants`, `agent-harnesses`, or both, as for
+  Cursor and Copilot. It describes the product, not a session. claude.ai web
+  reports itself as `claude-code`, so a session's kind isn't always knowable.
+  It is informational and isn't used in matching.
 - **`clients`** (additive in schema 1) holds the client identification
   rules from `data/clients.json`, used by the stamping service. iasp-build
   ignores it.

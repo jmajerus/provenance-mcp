@@ -14,7 +14,8 @@ interface StateTerm {
   id: string; slug: string; label: string; altLabels: string[]; status: string; depth: number;
   broader: string[]; links?: { uri: string; match: string }[]; scheme: string;
 }
-interface Snapshot { log: string; version: number; terms: StateTerm[] }
+interface StateSet { scheme: string; slug: string; members?: string[] }
+interface Snapshot { log: string; version: number; terms: StateTerm[]; sets?: StateSet[] }
 interface Change { n: number; kind: string; terms: string[]; before?: { slug?: string; scheme?: string } | null;
   after?: { slug?: string } | null; beforeTerms?: { id: string; slug: string; depth?: number; scheme?: string }[];
   afterTerms?: { id: string; slug: string }[] }
@@ -24,14 +25,20 @@ export interface FollowStatus {
 }
 
 /** Systems and providers in match-table form, from a scheme snapshot (as scripts/build_match_table.py). */
-export function systemsFromSnapshot(terms: StateTerm[]) {
+export function systemsFromSnapshot(terms: StateTerm[], sets: StateSet[] = []) {
   const scheme = terms.filter(t => t.scheme === SCHEME);
   const byId = new Map(scheme.map(t => [t.id, t]));
+  const setsByTerm = new Map<string, string[]>();
+  for (const set of sets.filter(x => x.scheme === SCHEME)) {
+    for (const id of set.members ?? []) setsByTerm.set(id, [...(setsByTerm.get(id) ?? []), set.slug]);
+  }
   const providers = scheme.filter(t => t.depth === 0)
-    .map(t => ({ slug: t.slug, label: t.label, status: t.status })).sort((a, b) => a.slug.localeCompare(b.slug));
+    .map(t => ({ slug: t.slug, label: t.label, altLabels: t.altLabels ?? [], status: t.status }))
+    .sort((a, b) => a.slug.localeCompare(b.slug));
   const systems = scheme.filter(t => t.depth === 1).map(t => ({
     slug: t.slug, label: t.label, altLabels: t.altLabels ?? [], status: t.status,
     provider: t.broader?.length ? byId.get(t.broader[0])?.slug ?? null : null, links: t.links ?? [],
+    sets: (setsByTerm.get(t.id) ?? []).sort(),
   })).sort((a, b) => a.slug.localeCompare(b.slug));
   return { providers, systems };
 }
@@ -87,7 +94,7 @@ export class Follower {
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
     const snapshot = this.opts.store.getValue<Snapshot>('follow.snapshot');
     const table: MatchTable = snapshot
-      ? { ...base, ...systemsFromSnapshot(snapshot.terms),
+      ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
           sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
       : base;
     const text = JSON.stringify(table, null, 1) + '\n';
@@ -118,7 +125,8 @@ export class Follower {
 
   private async snapshot(): Promise<Snapshot> {
     const state = await this.get(`/api/state?scheme=${SCHEME}`);
-    return { log: state.log as string, version: state.version as number, terms: state.terms as StateTerm[] };
+    return { log: state.log as string, version: state.version as number, terms: state.terms as StateTerm[],
+      sets: (state.sets as StateSet[] | undefined) ?? [] };
   }
 
   /** One pass of the loop. Never throws: errors are kept in the status. */

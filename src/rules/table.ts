@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 export interface TableSystem {
   slug: string; label: string; altLabels: string[]; status: string; provider: string | null;
   links?: { uri: string; match: string }[];
+  /** Explicit generative-systems collections the product belongs to, e.g. chat-assistants. Informational. */
+  sets?: string[];
 }
 export interface TableModel { id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null }
 export interface TableOverlay { label: string; model: string | null; local?: boolean; systems?: string[] }
@@ -25,7 +27,7 @@ export interface ClientFingerprint {
 export interface MatchTable {
   schema: 1;
   sources: Record<string, unknown>;
-  providers: { slug: string; label: string; status: string }[];
+  providers: { slug: string; label: string; altLabels?: string[]; status: string }[];
   systems: TableSystem[];
   makers: { id: string; label: string }[];
   models: TableModel[];
@@ -57,6 +59,7 @@ export class Table {
     this.makers = new Map(t.makers.map(m => [m.id, m.label]));
     for (const p of t.providers) {
       this.providerKeys.add(N(p.label)); this.providerKeys.add(N(p.slug));
+      for (const alt of p.altLabels ?? []) this.providerKeys.add(N(alt));
       this.providerLabels.set(p.slug, p.label);
     }
     for (const s of t.systems) {
