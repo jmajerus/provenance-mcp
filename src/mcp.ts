@@ -18,7 +18,7 @@ const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(
  */
 const CLIENT_CLAIMS = ['aud', 'azp', 'client_id', 'cid', 'type', 'iss', 'service_token_id', 'common_name', 'policy_id'];
 /** Inside an object claim such as `oauth`: fields that describe the OAuth client, not the user. */
-const OAUTH_CLIENT_FIELDS = ['client_id', 'client_name', 'azp', 'redirect_uri', 'redirect_uris', 'scope', 'grant_type',
+const OAUTH_CLIENT_FIELDS = ['client_id', 'client_name', 'azp', 'client_redirect_uri', 'client_redirect_uris', 'redirect_uri', 'redirect_uris', 'scope', 'grant_type',
   'software_id', 'software_version'];
 
 function describeObjectClaim(value: unknown) {

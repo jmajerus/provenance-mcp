@@ -118,9 +118,9 @@ test('Access assertion is reduced to claim names and client claims, never the us
   assert.ok(!JSON.stringify(described).includes('someone@example.org'));
   assert.ok(!JSON.stringify(described).includes('user-uuid'));
   const withOauth = describeAccessAssertion(['e30', Buffer.from(JSON.stringify({
-    sub: 'u', oauth: { client_id: 'c-123', client_name: 'Claude', user_email: 'someone@example.org' },
+    sub: 'u', oauth: { client_id: 'c-123', client_name: 'Claude', client_redirect_uri: 'https://claude.ai/cb', user_email: 'someone@example.org' },
   })).toString('base64url'), 's'].join('.'));
-  assert.deepEqual(withOauth?.claims.oauth, { keys: ['client_id', 'client_name', 'user_email'], fields: { client_id: 'c-123', client_name: 'Claude' } });
+  assert.deepEqual(withOauth?.claims.oauth, { keys: ['client_id', 'client_name', 'client_redirect_uri', 'user_email'], fields: { client_id: 'c-123', client_name: 'Claude', client_redirect_uri: 'https://claude.ai/cb' } });
   assert.ok(!JSON.stringify(withOauth).includes('someone@example.org'));
   assert.equal(describeAccessAssertion(undefined), null);
   assert.equal(describeAccessAssertion('not-a-jwt'), null);
