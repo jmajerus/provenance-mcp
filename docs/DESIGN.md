@@ -412,7 +412,18 @@ sighting.
     alternative labels. Authors don't write them, and as alternative labels
     they would start matching written credits.
   - Human-facing names can be proposed as alternative labels once
-    terminology-mcp ships `propose_change`.
+    terminology-mcp ships `propose_change` (its PLAN.md step 6, not near-term).
+    Until then, John adds them in terminology-mcp's editor.
+  - **So any raw-id → system mapping an app needs comes from provenance-mcp**:
+    the match table's `clients` rules, reviewed names, or `/api/stamp`. It
+    never comes from vocabulary alternative labels. Concept Clusters
+    recognises clients by slug today (slug = CC client id); other raw ids
+    follow this rule. Agreed with terminology-mcp, 2026-11-28.
+  - Proposal evidence is kept under terminology-mcp's 4 KiB limit:
+    - distinct names and titles;
+    - the latest versions and user agents, with totals;
+    - dates, the count and the review note;
+    - a pointer to the full sighting.
   - `newSystem` is proposed with `POST /api/sightings/{key}/propose`, which
     creates a provisional term under the provider, by stable id, with the
     sighting as evidence. The outcome is kept on the sighting.

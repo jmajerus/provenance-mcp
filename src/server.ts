@@ -5,7 +5,7 @@ import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { createMcpServer } from './mcp.js';
 import { REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
-  type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
+  type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
@@ -69,6 +69,38 @@ class MatchTable {
     }
     return { text: this.text, sources: this.sources, table: this.table! };
   }
+}
+
+/** terminology-mcp refuses proposal evidence over 4 KiB of JSON (its src/model.ts). */
+export const EVIDENCE_LIMIT = 4096;
+
+/**
+ * Proposal evidence from a sighting, kept under EVIDENCE_LIMIT: distinct names and titles, the latest
+ * versions and user agents with counts of the rest, dates, count, the review note, and where the full
+ * sighting lives. Lists shrink, then the note is cut, until it fits.
+ */
+export function sightingEvidence(s: Sighting): Record<string, unknown> {
+  const build = (keep: number, note: string | null) => {
+    const latest = (list: string[]) => list.slice(-keep);
+    return {
+      source: 'provenance-mcp sightings', sighting: s.key,
+      fullRecord: 'GET /api/sightings on provenance-mcp (LAN: http://provenance-mcp.localdomain:8000)',
+      names: s.names.slice(0, Math.max(keep, 1)), titles: s.titles.slice(0, keep),
+      versions: latest(s.versions), versionsTotal: s.versions.length,
+      userAgents: latest(s.userAgents), userAgentsTotal: s.userAgents.length,
+      sources: s.sources, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count,
+      ...(note ? { reviewNote: note } : {}),
+    };
+  };
+  const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
+  for (const keep of [10, 5, 3, 1]) {
+    const evidence = build(keep, s.note);
+    if (size(evidence) <= EVIDENCE_LIMIT) return evidence;
+  }
+  let note = s.note ?? '';
+  let evidence = build(1, note || null);
+  while (size(evidence) > EVIDENCE_LIMIT && note) { note = note.slice(0, Math.floor(note.length / 2)); evidence = build(1, note || null); }
+  return evidence;
 }
 
 const clipText = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -238,11 +270,7 @@ export function createApp(options: AppOptions) {
     try {
       reply = await terminology.propose({
         label, provider, slug, scopeNote: clipText(body?.scopeNote, 500), requestId: `sighting:${s.key}`,
-        evidence: {
-          source: 'provenance-mcp sightings', sighting: s.key, names: s.names, titles: s.titles, versions: s.versions,
-          userAgents: s.userAgents, sources: s.sources, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count,
-          ...(s.note ? { reviewNote: s.note } : {}),
-        },
+        evidence: sightingEvidence(s),
       });
     } catch (error) {
       const sighting = store.setProposal(key, { at: new Date().toISOString(), ok: false, status: 0, error: `terminology-mcp unreachable: ${String(error)}` });

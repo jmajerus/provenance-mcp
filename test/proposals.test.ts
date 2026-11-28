@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { createApp } from '../src/server.js';
+import { createApp, EVIDENCE_LIMIT, sightingEvidence } from '../src/server.js';
 import { Store } from '../src/store.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
@@ -106,4 +106,17 @@ test('an altLabel review makes that client name identify the system in stamps', 
   assert.deepEqual([after.client.system, after.client.via], ['copilot', 'reviewedName'], 'a reviewed name outranks the user-agent fallback');
   const tableRule = await (await post('/api/stamp', { app: 't', creditWorthy: false, frame })).json() as { client: { via: string } };
   assert.equal(tableRule.client.via, 'clientInfo', 'table rules still come first');
+});
+
+test('evidence stays under terminology-mcp\'s 4 KiB limit for a long-lived sighting', () => {
+  const many = (prefix: string) => Array.from({ length: 20 }, (_, i) => `${prefix}-${i}-${'x'.repeat(180)}`);
+  const s = { key: 'busy', names: many('name'), titles: many('title'), versions: many('v'), userAgents: many('ua'),
+    sources: ['initialize', 'probe', 'stamp'] as never, firstSeen: 'a', lastSeen: 'b', count: 9999, status: 'newSystem' as const,
+    system: null, note: 'n'.repeat(500), reviewedAt: null, automatic: false, proposal: null };
+  const evidence = sightingEvidence(s);
+  assert.ok(Buffer.byteLength(JSON.stringify(evidence)) <= EVIDENCE_LIMIT);
+  assert.equal(evidence.versionsTotal, 20);
+  assert.deepEqual(evidence.versions, s.versions.slice(-(evidence.versions as string[]).length), 'the latest versions are kept');
+  const small = sightingEvidence({ ...s, names: ['a'], titles: [], versions: ['1'], userAgents: [], note: 'short' });
+  assert.deepEqual([small.names, small.versions, small.reviewNote], [['a'], ['1'], 'short']);
 });
