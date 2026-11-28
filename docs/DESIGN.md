@@ -277,11 +277,32 @@ and match only the names that authors write.
     stamp paths (`POST /api/sightings`).
 
   The Authoring MCP Portal is a managed Cloudflare MCP Portal, so it can't run
-  our code and can't check names in itself. The original plan's step 3 ("check-in
-  from the portal") becomes: include provenance-mcp in the portal, so clients
-  that connect to the portal also initialize against provenance-mcp. Whether we
-  then see each end client's `clientInfo`, or only the portal's, is unknown
-  until the first probe through the portal.
+  our code and can't check names in itself. **Measured 2026-11-28:** the portal
+  hides the end client completely. Upstream servers see:
+  - an `initialize` from `mcp-client` 1.1.0;
+  - user agent `Cloudflare-MCP-Portal`;
+  - protocol 2025-11-25;
+  - no per-request clientInfo and no `_meta` keys.
+
+  A probe from Claude on the web through the portal recorded only that. So
+  neither check-ins nor stamps behind the portal can name the client. See
+  "Attribution behind the managed portal".
+
+## Attribution behind the managed portal
+
+A write server that agents reach **through** the Authoring MCP Portal can't
+identify the client from the frame. Attribution there falls back to the
+existing rule for unidentified clients:
+
+- a credit-worthy write adds the unnamed `generative assistance` contributor;
+- a human editor names the system later.
+
+Servers that agents connect to **directly**, as with Concept Clusters, keep
+full frame-based identification.
+
+The portal's own identity (`mcp-client` with user agent
+`Cloudflare-MCP-Portal`) is recognised as the portal, never as a client
+sighting.
 - **Stored data:** only what a client says about itself: name, title, version,
   user agent, and the keys (never the values) of request metadata. Never a
   user, Access subject, session id, IP address, or request content.
@@ -490,3 +511,11 @@ overlay changes. Details are in
    reads it live with a vendored fallback, or only vendors it, is decided in step 4.
 5. **The central editor's UI and auth.** Hosting and storage are settled: LAN
    behind Access, with SQLite. The editor itself isn't built.
+6. **Named attribution through the portal.** Should clients that come
+   through the portal be named? One way is "configured identity": a separate
+   portal per client kind, whose server definitions carry a client tag in the
+   upstream URL (for example `/mcp?via=claude-web`). That tag is set by
+   infrastructure, so it's more trustworthy than anything a client declares.
+   It costs one portal per client kind, though, and it's untested: does a
+   server definition's path or query reach the upstream server? The other
+   option is to accept unnamed attribution for portal traffic.
