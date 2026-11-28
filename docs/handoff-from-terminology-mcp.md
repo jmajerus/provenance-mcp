@@ -106,6 +106,22 @@ systems only.
 3. Scoped Wikidata mirror in a named graph on the LAN SPARQL store, weekly
    refresh with drift report; gaps drafted as QuickStatements for John.
 
+### Status (2026-11-28)
+
+- **Items 2 and 3 are deployed** (terminology-mcp PRs #24 and #25, commit
+  179937d; store still at version 696):
+  - `get_term` adds `wikidata` to each Wikidata link: label, description,
+    websites, developers, inception, refresh date, and `redirectedTo` for
+    merged items. `GET /api/wikidata?uri=<entity IRI>` returns the same.
+  - Links may carry `homepage` or `seeAlso`. The match table passes links
+    through unchanged, so nothing changes here.
+  - The mirror counts only active terms: a provisional system proposed from a
+    sighting enters the mirror once John confirms it.
+- **`generative-systems` has `proposalSource: optional`** since version 696
+  (John).
+- Item 1 (service tokens) is still to come. provenance-mcp reaches
+  terminology-mcp over the LAN, so it doesn't need them today.
+
 ### Status (2026-11-27)
 
 - Item 1 (service tokens) has not started.
