@@ -288,6 +288,20 @@ and match only the names that authors write.
   neither check-ins nor stamps behind the portal can name the client. See
   "Attribution behind the managed portal".
 
+**Measured 2026-11-28, Claude web connected directly**
+(`https://provenance-mcp.majerus.us/mcp`, through Access, no portal):
+
+- **initialize:** `claude-code`, titled "Claude Code", version
+  `2.1.332-ccs.…`, from the chat session. Also `Anthropic/ClaudeAI` 1.0.0 and
+  `Anthropic/Toolbox` 1.0.0 from connector setup. All three use user agent
+  `Claude-User`.
+- **Each call:** user agent `Claude-User`, `_meta` keys `com.anthropic/session`
+  and `claudecode/toolUseId`, no per-request clientInfo.
+- **Access token:** an app token with an `oauth` claim, whose contents are
+  being measured.
+
+So direct connections identify Claude web fully, and only the portal hides it.
+
 ## Attribution behind the managed portal
 
 A write server that agents reach **through** the Authoring MCP Portal can't
