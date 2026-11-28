@@ -89,8 +89,14 @@ For a contributor `name`:
 
 Only systems match: providers never do, and a slug is not a label.
 Retired systems match and add `retiredSystem`. There is no prefix or partial
-matching. Concept Clusters' prefix matcher accepts more than this, and it
-must converge on these rules.
+matching.
+
+**Pending, not in this fixture set:** Concept Clusters also accepts a bare
+` AI` or ` CLI` tail, so "Gemini AI" is Gemini. Whether that becomes a shared
+rule is DESIGN.md open question 2. If it does, every exact and alt-label
+match is tried before any tail match. Then "Gemini CLI" stays `gemini-cli`,
+as the case `cli-label-is-its-own-system` requires. CC currently gets that
+case wrong, because it checks labels in registry order.
 
 ### Kind
 

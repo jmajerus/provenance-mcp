@@ -43,7 +43,7 @@
     },
     {
       "id": "cli-label-is-its-own-system",
-      "note": "'Gemini CLI' is an exact label, not Gemini plus a suffix.",
+      "note": "'Gemini CLI' is an exact label, not Gemini plus a suffix. Exact and alt-label matches always come before any tail rule (CC currently returns Gemini here).",
       "input": { "contributor": "Gemini CLI" },
       "expect": { "system": { "slug": "gemini-cli", "provider": "google", "match": "label" }, "warnings": [] }
     },
@@ -105,7 +105,7 @@
     },
     {
       "id": "no-prefix-matching",
-      "note": "'Claude Codex' is not Claude. Concept Clusters' prefix matcher must converge on this.",
+      "note": "'Claude Codex' is not Claude: a label followed by other words does not match. Concept Clusters agrees.",
       "input": { "contributor": "Claude Codex" },
       "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": [] }
     },

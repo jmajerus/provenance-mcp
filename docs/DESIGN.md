@@ -425,11 +425,20 @@ overlay changes. Details are in
    - a `skos:related`-style relation in the scheme, asked of terminology-mcp;
    - a field in the overlay;
    - a constant in the package.
-2. **The " AI" / " CLI" tail.** The scheme description says CC also accepts a
-   bare " AI" or " CLI" tail after an exact match fails. Should that become a
-   canonical rule, with fixtures, or stay CC-only? Today "Gemini CLI" exists
-   as its own label, so the tail rule is a fallback for names such as
-   "Copilot CLI".
+2. **The " AI" / " CLI" tail.** CC accepts three forms of a written name:
+   - an exact label;
+   - `label (…)`;
+   - `label` followed by exactly ` AI` or ` CLI`, so "Gemini AI" is Gemini.
+
+   CC has no other prefix matching. Should the third form become a canonical
+   rule, or be dropped?
+
+   CC checks labels in registry order, which gives a bug: "Gemini CLI" matches
+   Gemini through the ` CLI` tail before the exact `gemini-cli` label is
+   reached (confirmed by the CC session on 2026-11-27). If the tail is kept, every
+   exact and alt-label match must be tried first. The fixture
+   `cli-label-is-its-own-system` pins "Gemini CLI" → `gemini-cli` either way.
+   The CC fix rides along with step 4.
 3. **Microsoft Copilot.** Wikidata discovery found Microsoft Copilot
    (Q116793893) and Copilot for Microsoft 365. Our `copilot` system is GitHub
    Copilot. Should either be added to the scheme? That's John's call, via
