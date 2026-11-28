@@ -223,3 +223,34 @@ test('vocabulary v732: Antigravity and agy are unbound Google systems', async ()
   assert.deepEqual(resolve(table, 'Google Antigravity (claude-opus-5-5)').warnings, [], 'not provider-bound');
   assert.deepEqual(resolve(table, 'Antigravity CLI (claude-opus-5-5)').warnings, []);
 });
+
+const credit = (body: unknown) => fetch(`${base}/api/credit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('POST /api/credit renders the credit line with resolved contributors, warnings and errors', async () => {
+  const res = await credit({ provenance: { collaboration: 'humanPrimary', reviewedBy: 'Jane Editor',
+    contributors: ['John Majerus', 'Codex (gpt-6-sol)', { name: 'Gemini CLI', model: 'claude-opus-5-5' }] }, params: { authors: ['John Majerus'] } });
+  assert.equal(res.status, 200);
+  const r = await res.json() as { creditLine: string; contributors: { kind: string; bylineName: string | null; system: { slug: string } | null }[];
+    warnings: { index: number; code: string }[]; errors: string[] };
+  assert.equal(r.creditLine, 'By Codex (GPT-6 Sol) and Gemini CLI (Claude Opus 5.5), with editorial direction by John Majerus; reviewed by Jane Editor');
+  assert.deepEqual(r.contributors.map(c => [c.kind, c.system?.slug ?? null, c.bylineName]),
+    [['human', null, null], ['generative', 'codex', 'Codex (GPT-6 Sol)'], ['generative', 'gemini-cli', 'Gemini CLI (Claude Opus 5.5)']]);
+  assert.deepEqual(r.warnings, [{ index: 2, code: 'modelMakerMismatch' }]);
+  assert.deepEqual(r.errors, []);
+});
+
+test('POST /api/credit: params, errors and malformed input', async () => {
+  const compact = await (await credit({ provenance: { contributors: ['John Majerus', 'Claude'] }, params: { preferred: 'compact' } })).json() as { creditLine: string };
+  assert.equal(compact.creditLine, 'Claude; editor: John Majerus');
+  const override = await (await credit({ provenance: { collaboration: 'ai', contributors: ['Claude'] }, params: { templates: { draftedOnly: 'Made with {hosts}' } } })).json() as { creditLine: string };
+  assert.equal(override.creditLine, 'Made with Claude');
+  const bad = await (await credit({ provenance: { collaboration: 'human', contributors: ['Claude', 42] }, params: { authors: ['Nobody'] } })).json() as { creditLine: string | null; errors: string[] };
+  assert.equal(bad.creditLine, null, 'no line from malformed contributors');
+  assert.deepEqual(bad.errors.sort(), ['authorNotContributor', 'contributorInvalid', 'humanWithGenerative'].sort());
+  const empty = await (await credit({ provenance: { contributors: [] } })).json() as { creditLine: string | null; errors: string[] };
+  assert.deepEqual([empty.creditLine, empty.errors], [null, ['contributorsEmpty']]);
+  assert.equal((await credit({ provenance: {}, params: { preferred: 'nope' } })).status, 400);
+  assert.equal((await credit({ provenance: {}, params: { maxLength: 5 } })).status, 400);
+  assert.equal((await credit({ provenance: {}, params: { mixedDefault: 'mostly' } })).status, 400);
+  assert.equal((await credit([])).status, 400);
+});

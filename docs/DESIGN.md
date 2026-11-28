@@ -207,6 +207,34 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
   `authorNotContributor`, are listed in
   [conformance/README.md](../conformance/README.md).
 
+## Credit line for renderers
+
+`POST /api/credit` renders a document's own `provenance` for renderers such
+as iasp-mcp, which call it over the LAN at render time instead of keeping a
+third copy of the rules (agreed with iasp-mcp, approved by John, 2026-11-28).
+
+```
+POST /api/credit
+{ "provenance": {...}, "params": { "mixedDefault": "humanPrimary", "preferred": "directed",
+                                   "maxLength": 160, "templates": {...}, "authors": ["..."] } }
+→ { "creditLine": "...", "contributors": [{ index, valid, name, kind, system, model, bylineName, warnings }],
+    "warnings": [{ "index": 2, "code": "modelMakerMismatch" }], "errors": ["..."], "matchTable": {...sources} }
+```
+
+- `errors` are the validation codes (conformance/README.md, "Collaboration").
+  `authors` enables `authorNotContributor`.
+- The line is rendered when the contributor entries are well-formed, even
+  when other errors (e.g. a collaboration contradiction) are reported. With a
+  malformed entry, `creditLine` is null.
+- It writes nothing: no stamp, no sighting.
+- When the service is unreachable, the renderer falls back to a hand-written
+  `ai-disclosure.statement`, or prints nothing. It never invents a line.
+- Rendered documents show this credit line, never a stamp.
+- The structural schema for the block is
+  [schema/provenance.schema.json](../schema/provenance.schema.json).
+  `ai-disclosure` (statement, placement, technical-note) is defined by
+  iasp-build.
+
 ## Credit templates
 
 Credit templates are **canonical and normative**. The central editor owns

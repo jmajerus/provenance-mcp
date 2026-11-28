@@ -25,6 +25,7 @@ applications don't stamp.
 | `POST /api/sightings/{key}/propose` | Propose a `newSystem` sighting to terminology-mcp: `{label, provider, slug?, scopeNote?}`. |
 | `POST /api/sightings/reclassify` | Re-run automatic classification after the match table changes. |
 | `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
+| `POST /api/credit` | Credit line for a document's own provenance, for renderers: `{provenance, params?: {mixedDefault, preferred, maxLength, templates, authors}}` → `{creditLine, contributors, warnings, errors, matchTable}`. No stamp, no sighting. |
 | `POST /api/identify` | Identify the client from a frame without stamping (no audit row). |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
@@ -112,6 +113,12 @@ Environment variables:
 - `PROVENANCE_LAN_HOSTS`;
 - `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
+
+## Provenance schema
+
+[schema/provenance.schema.json](schema/provenance.schema.json) is the
+structural JSON Schema for a work's `provenance` block. The normative checks
+are `POST /api/credit`'s `errors` and the conformance fixtures.
 
 ## Match table
 

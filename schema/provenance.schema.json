@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jmajerus/provenance-mcp/schema/provenance.schema.json",
+  "title": "provenance",
+  "description": "A work's contributor record (docs/DESIGN.md, 'The provenance object'). Structural shape only: the normative checks are POST /api/credit's `errors` and conformance/collaboration.json (duplicate names, collaboration contradictions, authors missing from contributors, reviewedBy length after whitespace normalisation).",
+  "type": "object",
+  "required": ["contributors"],
+  "properties": {
+    "collaboration": {
+      "description": "Overall mix. Optional: inferred when missing (manuscripts: a mix infers humanPrimary).",
+      "enum": ["human", "humanPrimary", "aiPrimary", "ai"]
+    },
+    "contributors": {
+      "description": "Ordered. Humans and generative systems mix freely. Kind is derived (a name matching a generative-systems system is generative) unless `kind` overrides it.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "type": "string", "minLength": 1, "pattern": "\\S", "description": "A bare name, optionally with a model tail: \"Codex (gpt-6-sol)\"." },
+          {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "model": { "type": "string", "description": "Preferably a models.dev id qualified by provider (anthropic/claude-opus-5-5); a bare id, models.dev display name or picker label also resolves." },
+              "reasoning": { "enum": ["default", "light", "medium", "high", "extra", "extraHigh", "ultra", "max", "noThinking"] },
+              "kind": { "enum": ["human", "generative"], "description": "Overrides the derived kind." },
+              "unlisted": { "type": "boolean", "description": "true: the model is known to be missing from models.dev; silences unknownModel." },
+              "switch": { "enum": ["fast", "thinking"], "description": "Client UI toggle (Concept Clusters)." }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "reviewedBy": {
+      "description": "A human credit, not a contributor. At most 80 characters after whitespace is collapsed.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  },
+  "additionalProperties": true
+}

@@ -13,6 +13,9 @@ import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { stamp } from './rules/stamp.js';
 import { identify } from './rules/identify.js';
+import { resolve, fields as contributorFields, type Contributor } from './rules/resolve.js';
+import { bylineName, renderCreditLine } from './rules/credit.js';
+import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
@@ -322,6 +325,62 @@ export function createApp(options: AppOptions) {
     return send(res, 200, { client });
   }
 
+  /**
+   * Credit line for a document's own provenance, for renderers (iasp-mcp). Reads nothing but the request:
+   * no stamp, no sighting. Errors are validation codes; the line is still rendered when it can be.
+   */
+  async function handleCredit(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
+    const params = (body.params ?? {}) as Record<string, unknown>;
+    if (typeof params !== 'object' || Array.isArray(params)) throw new HttpError(400, 'params must be an object.');
+    const t = table.current().table;
+    const mixedDefault = params.mixedDefault ?? 'humanPrimary';
+    if (!(COLLABORATION as readonly unknown[]).includes(mixedDefault)) throw new HttpError(400, 'mixedDefault is not a collaboration mode.');
+    const templates = params.templates ?? {};
+    if (!templates || typeof templates !== 'object' || Array.isArray(templates)
+        || Object.values(templates).some(v => typeof v !== 'string' || v.length > 300)) {
+      throw new HttpError(400, 'templates must map template ids to strings of at most 300 characters.');
+    }
+    const merged = { ...t.t.credit.templates, ...(templates as Record<string, string>) };
+    if (params.preferred !== undefined && (typeof params.preferred !== 'string' || !(params.preferred in merged))) {
+      throw new HttpError(400, `preferred must be a template id: ${Object.keys(merged).join(', ')}.`);
+    }
+    if (params.maxLength !== undefined && (!Number.isInteger(params.maxLength) || (params.maxLength as number) < 20 || (params.maxLength as number) > 2000)) {
+      throw new HttpError(400, 'maxLength must be an integer from 20 to 2000.');
+    }
+    const authors = Array.isArray(params.authors) ? params.authors.filter((a): a is string => typeof a === 'string') : [];
+    const prov = body.provenance;
+    const errors = validate(t, prov, { authors });
+    const valid = !!prov && typeof prov === 'object' && !Array.isArray(prov);
+    const list = valid && Array.isArray((prov as Provenance).contributors) ? (prov as Provenance).contributors as unknown[] : [];
+    const contributors = list.map((c, index) => {
+      if (!(typeof c === 'string' && c.trim()) && !(c && typeof c === 'object' && !Array.isArray(c)
+          && typeof (c as { name?: unknown }).name === 'string' && (c as { name: string }).name.trim())) {
+        return { index, valid: false };
+      }
+      const r = resolve(t, c as Contributor);
+      return {
+        index, valid: true, name: contributorFields(c as Contributor).name, kind: r.kind,
+        system: r.system.slug ? { slug: r.system.slug, label: r.system.label, status: r.system.status, match: r.system.match } : null,
+        model: r.model.match === 'none' ? null : { id: r.model.id, name: r.model.name, pickerLabel: r.model.pickerLabel,
+          local: r.model.local, written: r.model.written, match: r.model.match },
+        bylineName: r.kind === 'generative' ? bylineName(t, c as Contributor) : null,
+        warnings: r.warnings,
+      };
+    });
+    const warnings = contributors.flatMap(c => ('warnings' in c ? (c.warnings as string[]) : []).map(code => ({ index: c.index, code })));
+    const renderable = valid && list.length > 0 && !errors.some(e => e === 'contributorInvalid' || e === 'kindInvalid');
+    const creditLine = renderable
+      ? renderCreditLine(t, prov as Provenance, {
+          mixedDefault: mixedDefault as Collaboration, templates: templates as Record<string, string>,
+          ...(params.preferred !== undefined ? { preferred: params.preferred as string } : {}),
+          ...(params.maxLength !== undefined ? { maxLength: params.maxLength as number } : {}),
+        })
+      : null;
+    return send(res, 200, { creditLine, contributors, warnings, errors, matchTable: t.t.sources });
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -367,6 +426,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: store.listProbes() });
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
+    if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
       return send(res, 200, { stamps: store.listStamps(100, url.searchParams.get('app') ?? undefined) });
     }
