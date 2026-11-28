@@ -11,7 +11,7 @@ const store = new Store(env.PROVENANCE_DB ?? 'provenance.sqlite');
 const matchTablePath = env.PROVENANCE_MATCH_TABLE
   ?? fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
 
-const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath, terminologyUrl: env.TERMINOLOGY_URL });
+const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath });
 server.listen(port, host, () => console.log(JSON.stringify({ message: 'provenance-mcp listening', host, port })));
 
 const shutdown = () => server.close(() => { store.close(); process.exit(0); });

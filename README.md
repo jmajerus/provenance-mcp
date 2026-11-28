@@ -22,7 +22,6 @@ applications don't stamp.
 | `GET /api/match-table` | The current match table (schema 1). |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
-| `POST /api/sightings/{key}/propose` | Propose a `newSystem` sighting to terminology-mcp: `{label, provider, slug?, scopeNote?}`. |
 | `POST /api/sightings/reclassify` | Re-run automatic classification after the match table changes. |
 | `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
@@ -60,7 +59,7 @@ Every client name seen gets a status:
 | `known` | automatically | The match table's client rules recognise the name (`system` says which) |
 | `infrastructure` | automatically | A gateway, such as the Cloudflare MCP portal (`mcp-client`, user agent `Cloudflare-MCP-Portal`), never a client |
 | `unreviewed` | automatically | Not recognised yet |
-| `newSystem` | reviewer | Propose it to `generative-systems` |
+| `newSystem` | reviewer | A system to add to `generative-systems`; John adds it in terminology-mcp's editor |
 | `altLabel` | reviewer | Another name for an existing system (`system`). Propose the raw name as an alternative label. |
 | `ignored` | reviewer | Test scripts, inspectors and the like |
 
@@ -77,12 +76,13 @@ What a decision does:
   write them in credits. A human-facing name can also go to the vocabulary as
   an alternative label once terminology-mcp has `propose_change`, which is
   planned; until then, add it in terminology-mcp's editor.
-- **`newSystem`** is proposed with `POST /api/sightings/{key}/propose`. That
-  creates a provisional system under the provider, with the sighting as
-  evidence (names, versions, dates, count) and a retry-safe `requestId`. The
-  outcome, accepted or refused, is kept on the sighting as `proposal`. Use the
-  slug that Concept Clusters will use as the client id; slugs are frozen once
-  published. Proposals go to terminology-mcp on the LAN (`TERMINOLOGY_URL`).
+- **`newSystem`** flags the sighting for John, who adds the system to
+  `generative-systems` in terminology-mcp's editor. Additions are rare, and
+  the vocabulary stays under his control, so nothing is proposed
+  automatically. Once the match table is rebuilt, review the sighting as
+  `altLabel` for the new system, so its raw client name identifies it. Use
+  the slug that Concept Clusters will use as the client id; slugs are frozen
+  once published.
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an
 Access assertion, using the same guard as terminology-mcp.
@@ -102,7 +102,6 @@ Environment variables:
 - `PROVENANCE_DB`, the SQLite path;
 - `PROVENANCE_MATCH_TABLE`, which defaults to the committed table;
 - `PROVENANCE_LAN_HOSTS`;
-- `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
 
 ## Match table

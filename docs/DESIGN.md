@@ -419,20 +419,16 @@ sighting.
     never comes from vocabulary alternative labels. Concept Clusters
     recognises clients by slug today (slug = CC client id); other raw ids
     follow this rule. Agreed with terminology-mcp, 2026-11-28.
-  - Proposal evidence is kept under terminology-mcp's 4 KiB limit:
-    - distinct names and titles;
-    - the latest versions and user agents, with totals;
-    - dates, the count and the review note;
-    - a pointer to the full sighting.
-  - `newSystem` is proposed with `POST /api/sightings/{key}/propose`, which
-    creates a provisional term under the provider, by stable id, with the
-    sighting as evidence. The outcome is kept on the sighting.
-  - `generative-systems` currently requires a source term for every
-    proposal, so evidence-only proposals are refused until its
-    `proposalSource` is `optional`.
+
+  - `newSystem` flags the sighting for John, who adds the system to
+    `generative-systems` by hand in terminology-mcp's editor. Additions are
+    rare and entirely under his control, so provenance-mcp proposes nothing
+    automatically (John, 2026-11-28). `generative-systems` keeps
+    `proposalSource` required. After the table is rebuilt, the sighting is
+    reviewed as `altLabel` for the new system.
 - **Review,** in the central editor, or today with
   `POST /api/sightings/{key}/review`. Each sighting gets one of three outcomes:
-  - **new system:** propose it to `generative-systems`;
+  - **new system:** John adds it to `generative-systems` by hand;
   - **same as an existing system:** propose the raw name as an alt label, e.g. `cursor-vscode` → Cursor;
   - **ignore,** e.g. MCP Inspector or test scripts.
 
@@ -606,6 +602,7 @@ overlay changes. Details are in
 | 2026-11-27 | Agents get one tool, `probe_mcp_client`, moved from CC, for calibrating client identification. Stamping is never an agent tool call. |
 | 2026-11-28 | Provenance is a service, not an embedded package. Write servers that agents connect to directly call `POST /api/stamp`. Read-only apps and portal-fronted servers don't stamp. A self-hosted aggregating portal was rejected. |
 | 2026-11-28 | Client identification ranks the Access-attested OAuth redirect URI first, then clientInfo, `_meta` keys and user agent. |
+| 2026-11-28 | New systems are added to `generative-systems` by hand, never proposed automatically. Raw client ids map to systems in provenance-mcp, never as vocabulary alternative labels. |
 
 ## Open questions
 
