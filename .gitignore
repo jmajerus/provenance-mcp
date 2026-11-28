@@ -3,3 +3,5 @@ dist/
 *.sqlite
 *.sqlite-*
 .env
+.deploy/
+tools/__pycache__/

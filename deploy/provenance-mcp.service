@@ -1,0 +1,30 @@
+[Unit]
+Description=provenance-mcp: shared AI provenance service
+After=network.target
+
+[Service]
+Type=simple
+User=provenance-mcp
+Group=provenance-mcp
+WorkingDirectory=/opt/provenance-mcp/current
+ExecStart=/opt/provenance-mcp/runtime/bin/node /opt/provenance-mcp/current/dist/main.js
+Environment=NODE_ENV=production
+Environment=PORT=8000
+Environment=HOST=0.0.0.0
+Environment=PROVENANCE_DB=/var/lib/provenance-mcp/provenance.sqlite
+Environment=PROVENANCE_LAN_HOSTS=provenance-mcp.localdomain,provenance-mcp
+Environment=ACCESS_TEAM_DOMAIN=https://linkbud.cloudflareaccess.com
+EnvironmentFile=-/etc/provenance-mcp/env
+StateDirectory=provenance-mcp
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
