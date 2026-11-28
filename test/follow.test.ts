@@ -149,3 +149,15 @@ test('proposal fast path: the new system is in the table and the sighting identi
   assert.deepEqual(stamped.provenance.contributors, ['Nova Agent']);
   app.close();
 });
+
+test('a snapshot stored without sets is replaced on the next tick', async () => {
+  const { store, follower, table } = setup();
+  await follower.tick();
+  const snap = store.getValue<Record<string, unknown>>('follow.snapshot')!;
+  delete snap.sets;
+  store.setValue('follow.snapshot', snap);
+  follower.rebuildTable();
+  assert.deepEqual(table().systems[0].sets, []);
+  await follower.tick();
+  assert.deepEqual(table().systems[0].sets, ['agent-harnesses']);
+});

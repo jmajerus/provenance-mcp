@@ -149,7 +149,9 @@ export class Follower {
         if (head.log !== status.log) reset = true;
         else changes = (reply.changes as Change[]) ?? [];
       }
-      if (!status.log || reset) {
+      // A snapshot stored by an older release may lack fields the table now carries (e.g. sets): take a new one.
+      const stale = !!status.log && !Array.isArray(store.getValue<Snapshot>('follow.snapshot')?.sets);
+      if (!status.log || reset || stale) {
         const snap = await this.snapshot();
         store.setValue('follow.snapshot', snap);
         status = { ...status, log: snap.log, through: snap.version, blocked: null };
