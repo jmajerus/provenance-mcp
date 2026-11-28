@@ -375,9 +375,10 @@ consumers vendor it or cache it for offline use.
   known commit.
 - **Runtime serving** for CC (an HTTP endpoint or a package artifact) is
   still open question 4.
-- **Overlay revision 1** was seeded from CC's picker list. It has 36
-  mapped labels and 8 flagged local exceptions; four of the exceptions have
-  a candidate models.dev id noted, awaiting review. Where models.dev lists
+- **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
+  labels and 8 flagged local exceptions. Revision 2 added "Muse Spark 2.0",
+  the full form of "Spark 2.0". Three exceptions have a candidate models.dev
+  id noted, awaiting review. Where models.dev lists
   both a moving alias and a dated snapshot, the overlay maps to the dated
   snapshot.
 

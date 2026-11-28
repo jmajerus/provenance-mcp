@@ -10,7 +10,7 @@
    "snapshot": "2026-11-27"
   },
   "overlay": {
-   "revision": 1
+   "revision": 2
   }
  },
  "providers": [
@@ -51258,6 +51258,15 @@
   },
   {
    "label": "Spark 2.0",
+   "model": null,
+   "local": true,
+   "systems": [
+    "muse",
+    "muse-code"
+   ]
+  },
+  {
+   "label": "Muse Spark 2.0",
    "model": null,
    "local": true,
    "systems": [
