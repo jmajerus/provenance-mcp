@@ -37,6 +37,8 @@ export interface ProbeRecord {
   perRequestClientInfo: Record<string, unknown> | null;
   userAgent: string | null;
   protocolVersion: string | null;
+  /** The Cloudflare Access assertion, reduced to claim names plus non-personal claims. Null when absent. */
+  access?: { claimNames: string[]; claims: Record<string, unknown> } | null;
 }
 
 const MAX_TEXT = 200;

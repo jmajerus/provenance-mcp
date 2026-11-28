@@ -12,6 +12,27 @@ export interface ProbeContext {
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
 
+/**
+ * Claims that can say which application or OAuth client a token was issued to. Never the user:
+ * sub, email, name, ip, country, identity and custom claims are reduced to their names only.
+ */
+const CLIENT_CLAIMS = ['aud', 'azp', 'client_id', 'cid', 'type', 'iss', 'service_token_id', 'common_name'];
+
+/**
+ * Decode the Access assertion's payload without verifying it. The route has already verified it,
+ * and this only reports its shape for calibration.
+ */
+export function describeAccessAssertion(token: string | undefined): ProbeRecord['access'] {
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    const claims: Record<string, unknown> = {};
+    for (const name of CLIENT_CLAIMS) if (name in payload) claims[name] = payload[name];
+    return { claimNames: Object.keys(payload).sort(), claims };
+  } catch { return null; }
+}
+
 /** Build a probe record from what the client says about itself. Nothing about the user or session. */
 export function buildProbeRecord(
   label: string | null,
@@ -33,6 +54,10 @@ export function buildProbeRecord(
     perRequestClientInfo: info ? { name: str(info.name), title: str(info.title), version: str(info.version) } : null,
     userAgent: header('user-agent'),
     protocolVersion: header('mcp-protocol-version'),
+    access: describeAccessAssertion((() => {
+      const v = headers?.['cf-access-jwt-assertion'];
+      return Array.isArray(v) ? v[0] : v;
+    })()),
   };
 }
 

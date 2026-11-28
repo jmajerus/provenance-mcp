@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/server.js';
 import { SightingLimiter, Store } from '../src/store.js';
-import { PER_REQUEST_CLIENT_INFO } from '../src/mcp.js';
+import { PER_REQUEST_CLIENT_INFO, describeAccessAssertion } from '../src/mcp.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
 let store: Store;
@@ -106,6 +106,19 @@ test('a request through Cloudflare without an Access assertion only gets health'
   assert.equal(blocked.status, 403);
   const health = await fetch(`${base}/api/health`, { headers: { 'cf-ray': 'x' } });
   assert.equal(health.status, 200);
+});
+
+test('Access assertion is reduced to claim names and client claims, never the user', () => {
+  const payload = { aud: ['tag'], azp: 'oauth-client-1', email: 'someone@example.org', sub: 'user-uuid',
+    country: 'US', type: 'app', identity_nonce: 'n', iss: 'https://team.cloudflareaccess.com' };
+  const token = ['e30', Buffer.from(JSON.stringify(payload)).toString('base64url'), 'sig'].join('.');
+  const described = describeAccessAssertion(token);
+  assert.deepEqual(described?.claimNames, Object.keys(payload).sort());
+  assert.deepEqual(described?.claims, { aud: ['tag'], azp: 'oauth-client-1', type: 'app', iss: 'https://team.cloudflareaccess.com' });
+  assert.ok(!JSON.stringify(described).includes('someone@example.org'));
+  assert.ok(!JSON.stringify(described).includes('user-uuid'));
+  assert.equal(describeAccessAssertion(undefined), null);
+  assert.equal(describeAccessAssertion('not-a-jwt'), null);
 });
 
 test('limiter caps writes per name and new names per window', () => {
