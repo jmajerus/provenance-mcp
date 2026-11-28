@@ -142,9 +142,12 @@ export function createApp(options: AppOptions) {
     if (provenance !== null && (typeof provenance !== 'object' || Array.isArray(provenance))) {
       throw new HttpError(400, 'provenance must be an object when present.');
     }
+    const modelForm = body.modelForm ?? 'id';
+    if (modelForm !== 'id' && modelForm !== 'label') throw new HttpError(400, 'modelForm must be "id" or "label".');
     const frame = sanitizeFrame(body.frame);
     const result = stamp(table.current().table, {
       frame, provenance: provenance as Provenance | null, creditWorthy: body.creditWorthy, mixedDefault: mixedDefault as Collaboration,
+      modelForm,
     });
     const c = result.client;
     const record: StampRecord = {

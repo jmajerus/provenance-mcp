@@ -95,6 +95,25 @@ test('Claude rows belong to the editor', () => {
   assert.deepEqual(fresh.provenance.contributors, ['John Majerus', 'Claude']);
 });
 
+test('label form stores models the way Concept Clusters does', () => {
+  const codex = { clientInfo: { name: 'codex-mcp-client' }, meta: { 'x-codex-turn-metadata': { model: 'gpt-6-sol' } } };
+  const added = stamp(table, { frame: codex, provenance: { contributors: ['John Majerus'] }, creditWorthy: true, modelForm: 'label', mixedDefault: 'aiPrimary' });
+  assert.deepEqual(added.provenance.contributors, ['John Majerus', 'Codex (GPT-6 Sol)']);
+  const updated = stamp(table, { frame: codex, provenance: { collaboration: 'ai', contributors: ['Codex (GPT-5.6 Sol)'] }, creditWorthy: true, modelForm: 'label' });
+  assert.deepEqual(updated.provenance.contributors, ['Codex (GPT-6 Sol)']);
+  const again = stamp(table, { frame: codex, provenance: updated.provenance, creditWorthy: true, modelForm: 'label' });
+  assert.equal(again.changed, false);
+  const claude = { clientInfo: { name: 'claude-code', model: 'claude-opus-5-5' } };
+  const cc = stamp(table, { frame: claude, provenance: { collaboration: 'ai', contributors: ['Claude Code'] }, creditWorthy: true, modelForm: 'label' });
+  assert.deepEqual(cc.provenance.contributors, ['Claude Code', 'Claude Code (Claude Opus 5.5)']);
+  assert.equal(stamp(table, { frame: claude, provenance: cc.provenance, creditWorthy: true, modelForm: 'label' }).changed, false);
+  const web = stamp(table, { frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { model: 'claude-opus-5-5' } },
+    provenance: { contributors: ['John Majerus'] }, creditWorthy: true, modelForm: 'label' });
+  assert.deepEqual(web.provenance.contributors, ['John Majerus', 'Claude (Opus 5.5)']);
+  assert.equal(stamp(table, { frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { model: 'claude-opus-5-5' } },
+    provenance: web.provenance, creditWorthy: true, modelForm: 'label' }).changed, false);
+});
+
 let store: Store; let server: Server; let base: string;
 before(async () => {
   store = new Store(':memory:');
@@ -134,4 +153,5 @@ test('POST /api/stamp validates its input', async () => {
   assert.equal((await post({ app: 'x', frame: {} })).status, 400);
   assert.equal((await post({ app: 'x', creditWorthy: true, frame: {}, mixedDefault: 'mostly' })).status, 400);
   assert.equal((await post({ app: 'x', creditWorthy: true, frame: {}, provenance: ['a'] })).status, 400);
+  assert.equal((await post({ app: 'x', creditWorthy: true, frame: {}, modelForm: 'slug' })).status, 400);
 });

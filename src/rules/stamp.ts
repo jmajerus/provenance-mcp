@@ -1,7 +1,7 @@
 import { N, type Table } from './table.js';
 import { fields, resolve, type Contributor } from './resolve.js';
 import { COLLABORATION, inferCollaboration, UNIDENTIFIED, type Collaboration, type Provenance } from './collaboration.js';
-import { renderCreditLine } from './credit.js';
+import { bylineName, renderCreditLine } from './credit.js';
 import { identify, type Frame, type Identity } from './identify.js';
 
 /** The Claude family (DESIGN.md open question 1: a package constant until families are modelled). */
@@ -13,6 +13,12 @@ export interface StampInput {
   /** The write server's own policy decides this (e.g. CC: drafted, or a substantial edit in a credited domain). */
   creditWorthy: boolean;
   mixedDefault?: Collaboration;
+  /**
+   * How a stamped model is stored. 'id' (default): {name, model: "provider/id"}. 'label': the model folded
+   * into the name as its display label, e.g. "Codex (GPT-6 Sol)", the form Concept Clusters stores and
+   * renders without the match table.
+   */
+  modelForm?: 'id' | 'label';
 }
 
 export interface StampResult {
@@ -49,11 +55,23 @@ export function reconcile(table: Table, prov: Provenance, mixedDefault: Collabor
   return { ...prov, collaboration: mode };
 }
 
-/** Stored model value: the normalized models.dev id when it resolves, otherwise as observed. */
-function storedModel(table: Table, label: string, model: string | null) {
-  if (!model) return { value: null as string | null, warnings: [] as string[] };
+/** A stamped model: its models.dev id when it resolves, what was observed, and resolve() warnings. */
+function stampedModel(table: Table, label: string, model: string | null) {
+  if (!model) return { id: null as string | null, written: null as string | null, warnings: [] as string[] };
   const r = resolve(table, { name: label, model });
-  return { value: r.model.id ?? model.trim(), warnings: r.warnings };
+  return { id: r.model.id, written: model.trim(), warnings: r.warnings };
+}
+
+/** The contributor entry for a stamped system, in the requested stored form. */
+function entryFor(table: Table, label: string, m: ReturnType<typeof stampedModel>, reasoning: string | null,
+  form: 'id' | 'label', base: Record<string, unknown> = {}) {
+  const model = m.id ?? m.written;
+  if (!model) return compact({ ...base, name: base.name ?? label, reasoning: reasoning ?? base.reasoning });
+  if (form === 'label') {
+    const { model: _dropped, ...rest } = base;
+    return compact({ ...rest, name: bylineName(table, { name: label, model }), reasoning: reasoning ?? base.reasoning });
+  }
+  return compact({ ...base, name: label, model, reasoning: reasoning ?? base.reasoning });
 }
 
 /**
@@ -63,6 +81,7 @@ function storedModel(table: Table, label: string, model: string | null) {
 export function stamp(table: Table, input: StampInput): StampResult {
   const client = identify(table, input.frame);
   const mixedDefault = input.mixedDefault ?? 'humanPrimary';
+  const form = input.modelForm ?? 'id';
   const before: Provenance = isObject(input.provenance) ? input.provenance : {};
   const contributors: Contributor[] = Array.isArray(before.contributors) ? [...before.contributors] : [];
   const rows = contributors.map(c => ({ c, r: resolve(table, c) }));
@@ -79,28 +98,27 @@ export function stamp(table: Table, input: StampInput): StampResult {
         slug = familyRows.length && familyRows.every(x => x.r.system.slug === 'claude-code') ? 'claude-code' : 'claude';
       }
       const label = table.systemsBySlug.get(slug)?.label ?? slug;
-      const m = storedModel(table, label, client.model);
+      const m = stampedModel(table, label, client.model);
       warnings = m.warnings;
+      const sameModel = (x: { r: ReturnType<typeof resolve> }) =>
+        (m.id !== null && x.r.model.id === m.id) || (m.written !== null && N(x.r.model.written ?? '') === N(m.written));
       if (familyRows.length) {
         // Claude rows are the editor's: a stamp only adds a row for a model no Claude row has yet.
-        const known = familyRows.some(x => m.value && N(x.r.model.id ?? x.r.model.written ?? '') === N(m.value));
-        if (m.value && !known) {
-          contributors.push(compact({ name: label, model: m.value, reasoning: client.reasoning }));
+        if ((m.id || m.written) && !familyRows.some(sameModel)) {
+          contributors.push(entryFor(table, label, m, client.reasoning, form));
           changed = true;
         }
       } else {
         const index = rows.findIndex(x => x.r.kind === 'generative' && x.r.system.slug === slug);
         if (index < 0) {
-          contributors.push(compact({ name: label, model: m.value, reasoning: client.reasoning }));
+          contributors.push(entryFor(table, label, m, client.reasoning, form));
           changed = true;
-        } else if (m.value || client.reasoning) {
-          const existing = fields(contributors[index]) as Record<string, unknown>;
-          const next = compact({
-            ...existing,
-            name: m.value ? label : existing.name,
-            model: m.value ?? existing.model,
-            reasoning: client.reasoning ?? existing.reasoning,
-          });
+        } else if (m.id || m.written || client.reasoning) {
+          const existing = { ...(fields(contributors[index]) as Record<string, unknown>) };
+          const next = (m.id || m.written)
+            ? (sameModel(rows[index]) && !client.reasoning ? contributors[index]
+              : entryFor(table, label, m, client.reasoning, form, { ...existing, name: undefined }))
+            : compact({ ...existing, reasoning: client.reasoning ?? existing.reasoning });
           if (JSON.stringify(next) !== JSON.stringify(contributors[index])) { contributors[index] = next; changed = true; }
         }
       }

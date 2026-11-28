@@ -252,6 +252,7 @@ POST /api/stamp
   "tool": "save_puzzle_draft",          // optional, for the audit log
   "creditWorthy": true,                 // required: the app's own policy decides
   "mixedDefault": "aiPrimary",          // optional, default humanPrimary
+  "modelForm": "label",                 // optional: "id" (default) or "label"
   "provenance": { ...document's current provenance... },
   "frame": {                            // only what describes the client
     "clientInfo": { "name": "...", "title": "...", "version": "...", "model": "..." },
@@ -285,8 +286,15 @@ POST /api/stamp
   redirect URIs.
 - **Model and reasoning hints are observations, not attestations.** An
   observed model (Codex turn metadata, Muse's client name) beats a
-  self-declared `clientInfo.model`. Stored models are the normalized
-  models.dev id when they resolve, and kept as observed when they don't.
+  self-declared `clientInfo.model`.
+- **Stored form (`modelForm`):**
+  - `id`, the default, stores `{name: "Codex", model: "openai/gpt-6-sol"}`,
+    using the observed string when the model doesn't resolve;
+  - `label` folds the model into the name as its display label, e.g.
+    `"Codex (GPT-6 Sol)"`. That is the form Concept Clusters stores, so it can
+    render bylines in-process and in its public build without the match table.
+
+  Matching reads both forms, so an app picks one and keeps it.
 - **Upsert,** only when `creditWorthy`:
   - the identified system is added, or updated in place: a stamp without a
     model keeps the stored model;
@@ -306,10 +314,17 @@ POST /api/stamp
   provenance in its own document. The service keeps an audit row per call
   (`GET /api/stamps`): app, tool, client identity, outcome. Never the
   document or the user.
-- **Failure:** if the service is slow or unreachable, the app applies the
-  one local rule. A credit-worthy write with nothing generative on record
-  gets `generative assistance`. The app may queue the frame for later. A
-  stamp never fails an authoring call.
+- **Failure:** if the service is slow or unreachable, the app leaves
+  provenance unchanged and records the filtered frame as a **deferred** stamp
+  in its own audit. When the service is back, it replays deferred stamps for
+  that document; the next credit-worthy stamp also catches up. A stamp never
+  fails an authoring call.
+
+  The app must **not** add `generative assistance` as a fallback. "Unnamed"
+  means the client was never recognisable, not that the service was down.
+  The service never replaces an unnamed row when a named system arrives
+  later, because the unnamed row may be a different collaborator. (Raised by
+  the CC session, 2026-11-28.)
 
 ## Sightings and check-ins
 
