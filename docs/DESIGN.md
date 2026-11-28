@@ -42,13 +42,14 @@ Where this document and those differ, this document wins.
 |---|---|---|
 | `generative-systems` scheme | terminology-mcp | The single source for systems (depth 1) and providers (depth 0), edited in terminology-mcp's editor |
 | models.dev | external | Model ids, display names, makers |
-| Shared TS package | provenance-mcp | Matching, provenance normalisation and validation, collaboration, credit rendering, client identity and stamp core |
+| Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
 | Match table | provenance-mcp, published | Versioned JSON built from the scheme, the models.dev snapshot, the overlay and the templates |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
-| Sightings queue, check-ins | provenance-mcp service | Unknown MCP client names from the portal and from forwarded stamps |
+| Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
 | Python port | iasp-build | Build-time subset only. It vendors the table and fixtures, and a CI drift check compares them with ours |
-| Stamp policy and audit | each write server | What earns credit and which write domains exist. The audit table is the app's own system of record |
+| Stamp policy and audit | each write server | What earns credit and which write domains exist. The app's own audit table, if it keeps one, is its system of record |
+| Nothing | read-only apps and servers behind the managed portal | They don't stamp, and they don't call the service |
 
 ## The `provenance` object
 
@@ -233,37 +234,82 @@ them, and they ship in the match table.
   including the parse-only `legacyAssist` and `assistedBy` rules.
 - **Per app:** `defaultAuthorName`, `exampleHost`, `exampleAuthor`.
 
-## Stamping (MCP write servers only)
+## Stamping service
 
-This applies only where an MCP frame exists. Manuscript builds have no frame
-and match only the names that authors write.
+This applies only where an MCP frame exists, on write servers that agents
+connect to **directly**, as with Concept Clusters. Manuscript builds have no
+frame, and match only the names that authors write. Read-only applications
+don't stamp at all.
 
-- **Client identity** is read from the frame, in this order:
-  1. `clientInfo`: first the per-request envelope key
-     `io.modelcontextprotocol/clientInfo`, then initialize `clientInfo`.
-     Matching uses its name and title.
-  2. Request `_meta`, for example Copilot's `vscode.*` keys.
-  3. The HTTP user-agent.
-- Model and reasoning hints are **observations, not attestations**, and an
-  observed model beats a self-declared one.
-- **Stamp core:** the package exports one function. It takes the frame, the
-  document's provenance, and a **precomputed `creditWorthy` boolean**, and
-  returns the updated provenance plus a stamp record. Each app computes
-  `creditWorthy` with its own policy.
-- **Claude-family rule:** claude.ai web reports itself as `claude-code`, so
-  automatic stamping credits **Claude**, and only an editor upgrades it to
-  Claude Code. The scheme keeps both systems. A *written* "Claude Code"
-  always matches `claude-code`.
-- **Unidentified client:** a credit-worthy write from an unrecognised client
-  adds the unnamed contributor `generative assistance`, which renders as
-  "Drafted with generative assistance". It is added only when no generative
-  contributor is on record. It is never a system in the table, and it is
-  dropped from the credit line once a named system is credited.
-- **Forwarding:** the app persists the stamp in its own audit, then forwards
-  it to provenance-mcp, fire-and-forget. Unidentified records become
-  sightings. Forwarding other records is optional and gives a cross-app view;
-  provenance-mcp is not the system of record. A failed forward never fails
-  the authoring call.
+A write server makes one LAN call to provenance-mcp from inside its own tool
+handler. The rules live once, in the service, not copied into each
+application. The agent never calls a tool (principle 3).
+
+```
+POST /api/stamp
+{
+  "app": "concept-clusters",            // required
+  "tool": "save_puzzle_draft",          // optional, for the audit log
+  "creditWorthy": true,                 // required: the app's own policy decides
+  "mixedDefault": "aiPrimary",          // optional, default humanPrimary
+  "provenance": { ...document's current provenance... },
+  "frame": {                            // only what describes the client
+    "clientInfo": { "name": "...", "title": "...", "version": "...", "model": "..." },
+    "userAgent": "Claude-User",
+    "metaKeys": ["com.anthropic/session"],
+    "meta": { "x-codex-turn-metadata": { "model": "...", "reasoning_effort": "..." } },
+    "oauth": { "clientId": "...", "redirectUri": "https://claude.ai/api/mcp/auth_callback" }
+  }
+}
+→ 200 { "client": {...identity...}, "provenance": {...}, "changed": true,
+        "creditLine": "...", "warnings": [] }
+```
+
+- **The frame is filtered on arrival.** Fields other than those shown are
+  dropped, `_meta` values other than Codex's model hints are ignored, and
+  nothing about the user is accepted or stored.
+- **`clientInfo`** is what the app knows from its own session: the
+  per-request envelope key `io.modelcontextprotocol/clientInfo`, or
+  `initialize`'s clientInfo.
+- **`oauth`** comes from the Cloudflare Access token's `oauth` claim. Access
+  signs it, so the app passes what it already verified.
+- **Client identification** uses the match table's `clients` rules
+  (`data/clients.json`), in priority order; the first match wins. Each rule
+  can match on:
+  - the Access-attested redirect URI host, e.g. `claude.ai` → Claude;
+  - `clientInfo` name, name pattern or title;
+  - `_meta` keys, e.g. Copilot's `vscode.*`;
+  - the user agent, e.g. `Claude-User` → Claude.
+
+  The rules are Concept Clusters' fingerprints, ported, plus measured
+  redirect URIs.
+- **Model and reasoning hints are observations, not attestations.** An
+  observed model (Codex turn metadata, Muse's client name) beats a
+  self-declared `clientInfo.model`. Stored models are the normalized
+  models.dev id when they resolve, and kept as observed when they don't.
+- **Upsert,** only when `creditWorthy`:
+  - the identified system is added, or updated in place: a stamp without a
+    model keeps the stored model;
+  - then collaboration is reconciled with `mixedDefault`, as in CC's
+    `reconcileCollaboration`.
+- **Claude-family rule:** claude.ai web reports itself as `claude-code`, so a
+  `claude-code` frame credits **Claude**, and only an editor upgrades it to
+  Claude Code. Claude rows belong to the editor: once one exists, a stamp only
+  adds a row for a model no Claude row has yet. A claude.ai redirect URI
+  identifies Claude directly. A *written* "Claude Code" always matches
+  `claude-code`.
+- **Unidentified client:** a credit-worthy write adds the unnamed
+  contributor `generative assistance` (with `kind: generative`), but only when
+  no generative contributor is on record. The client name is queued as a
+  sighting.
+- **The service is pure for the document.** The app stores the returned
+  provenance in its own document. The service keeps an audit row per call
+  (`GET /api/stamps`): app, tool, client identity, outcome. Never the
+  document or the user.
+- **Failure:** if the service is slow or unreachable, the app applies the
+  one local rule. A credit-worthy write with nothing generative on record
+  gets `generative assistance`. The app may queue the frame for later. A
+  stamp never fails an authoring call.
 
 ## Sightings and check-ins
 
@@ -420,6 +466,9 @@ consumers vendor it or cache it for offline use.
   a qualified id and to detect a bare id that exists only under resellers.
 - **Versions:** consumers log `sources`, so every build or stamp records which
   vocabulary it matched against. `schema` changes only on a breaking change.
+- **`clients`** (additive in schema 1) holds the client identification
+  rules from `data/clients.json`, used by the stamping service. iasp-build
+  ignores it.
 - **`overlay[].systems`** scopes picker choices only. It does not restrict
   matching. If it's missing, the entry applies to every system.
 
@@ -431,7 +480,8 @@ consumers vendor it or cache it for offline use.
   it from:
   - terminology-mcp's `/api/state`;
   - a models.dev `api.json` download;
-  - [data/overlay.json](../data/overlay.json) and [data/credit.json](../data/credit.json).
+  - [data/overlay.json](../data/overlay.json), [data/credit.json](../data/credit.json)
+    and [data/clients.json](../data/clients.json).
 
   The two data files hold the central editor's state until the editor exists.
   The builder is standard-library Python for now, and moves into the shared
@@ -500,7 +550,7 @@ overlay changes. Details are in
 | 2026-11-25 | Models are models.dev vendor ids. We keep no model vocabulary. Bare ids and display names resolve to the maker. |
 | 2026-11-27 | `generative-systems` is the single source for systems and providers. `generative-models` was soft-deleted at version 677. |
 | 2026-11-27 | provenance-mcp owns check-ins, sightings, `resolve` and the shared stamp core. Agents never call provenance tools. |
-| 2026-11-27 | The shared package is TypeScript, published here as data plus fixtures. The Python port lives in iasp-build, not on PyPI. |
+| 2026-11-27 | The shared package is TypeScript, published here as data plus fixtures. The Python port lives in iasp-build, not on PyPI. (Superseded 2026-11-28: the TypeScript rules are the service's internals.) |
 | 2026-11-27 | Keep the Claude-family rule for stamping. The scheme keeps both `claude` and `claude-code`. |
 | 2026-11-27 | The central editor in provenance-mcp holds the model overlay, credit templates and sightings review. |
 | 2026-11-27 | Credit templates are canonical. Local override only when absolutely necessary, explicit and logged. Parse rules stay app-local and frozen. |
@@ -508,6 +558,8 @@ overlay changes. Details are in
 | 2026-11-27 | provenance-mcp's design doc is canonical for everything shared. iasp-build's copy shrinks to its own parts. |
 | 2026-11-27 | The service runs on the LAN behind Cloudflare Access, like terminology-mcp: Node 22, TypeScript, SQLite, systemd. A Cloudflare MCP Server definition points at it, and it joins the Authoring MCP Portal. |
 | 2026-11-27 | Agents get one tool, `probe_mcp_client`, moved from CC, for calibrating client identification. Stamping is never an agent tool call. |
+| 2026-11-28 | Provenance is a service, not an embedded package. Write servers that agents connect to directly call `POST /api/stamp`. Read-only apps and portal-fronted servers don't stamp. A self-hosted aggregating portal was rejected. |
+| 2026-11-28 | Client identification ranks the Access-attested OAuth redirect URI first, then clientInfo, `_meta` keys and user agent. |
 
 ## Open questions
 

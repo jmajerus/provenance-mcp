@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
  * session id, IP address or request content.
  */
 
-export type SightingSource = 'initialize' | 'probe' | 'forward';
+export type SightingSource = 'initialize' | 'probe' | 'forward' | 'stamp';
 export type SightingStatus = 'unreviewed' | 'newSystem' | 'altLabel' | 'ignored';
 
 export interface ClientSelfReport {
@@ -39,6 +39,20 @@ export interface ProbeRecord {
   protocolVersion: string | null;
   /** The Cloudflare Access assertion, reduced to claim names plus non-personal claims. Null when absent. */
   access?: { claimNames: string[]; claims: Record<string, unknown> } | null;
+}
+
+/** Audit record of one stamp call. Describes the client and the outcome, never the user or the document. */
+export interface StampRecord {
+  capturedAt: string;
+  app: string;
+  tool: string | null;
+  creditWorthy: boolean;
+  changed: boolean;
+  client:
+    | { system: string; matched: string | null; via: string | null; clientName: string | null; model: string | null;
+        modelSource: string | null; reasoning: string | null }
+    | { unidentified: true; clientName: string | null };
+  collaboration: string | null;
 }
 
 const MAX_TEXT = 200;
@@ -76,6 +90,12 @@ export class Store {
         last_seen TEXT NOT NULL,
         count INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'unreviewed'
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS stamps (
+        id INTEGER PRIMARY KEY,
+        captured_at TEXT NOT NULL,
+        app TEXT NOT NULL,
+        record TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS probes (
         id INTEGER PRIMARY KEY,
@@ -127,6 +147,18 @@ export class Store {
 
   recordProbe(record: ProbeRecord) {
     this.db.prepare('INSERT INTO probes (captured_at, record) VALUES (?, ?)').run(record.capturedAt, JSON.stringify(record));
+  }
+
+  recordStamp(record: StampRecord) {
+    this.db.prepare('INSERT INTO stamps (captured_at, app, record) VALUES (?, ?, ?)')
+      .run(record.capturedAt, record.app, JSON.stringify(record));
+  }
+
+  listStamps(limit = 100, app?: string): StampRecord[] {
+    const rows = (app
+      ? this.db.prepare('SELECT record FROM stamps WHERE app = ? ORDER BY id DESC LIMIT ?').all(app, limit)
+      : this.db.prepare('SELECT record FROM stamps ORDER BY id DESC LIMIT ?').all(limit)) as { record: string }[];
+    return rows.map(r => JSON.parse(r.record));
   }
 
   listProbes(limit = 100): ProbeRecord[] {

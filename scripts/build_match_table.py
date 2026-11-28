@@ -9,7 +9,7 @@
 Sources:
 - generative-systems from terminology-mcp /api/state (file or URL);
 - a models.dev api.json download (https://models.dev/api.json);
-- data/overlay.json and data/credit.json from this repo.
+- data/overlay.json, data/credit.json and data/clients.json from this repo.
 
 Standard library only. This is an interim builder: it moves into the shared
 package when that exists. See docs/DESIGN.md, "Match table, schema 1".
@@ -37,7 +37,7 @@ def load_state(args):
         return json.load(resp)
 
 
-def build(state, models_dev, overlay, credit, snapshot_date):
+def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
     terms = [t for t in state["terms"] if t.get("scheme") == "generative-systems"]
     if not terms:
         raise SystemExit("no generative-systems terms in state")
@@ -100,7 +100,21 @@ def build(state, models_dev, overlay, credit, snapshot_date):
         "models": models,
         "overlay": out_overlay,
         "credit": {k: credit[k] for k in ("templates", "preferred", "maxLength")},
+        **({"clients": check_clients(clients["clients"], system_slugs)} if clients else {}),
     }
+
+
+def check_clients(rules, system_slugs):
+    import re
+    out = []
+    for r in rules:
+        for key in ("system", "creditAs"):
+            if key in r and r[key] not in system_slugs:
+                raise SystemExit(f"client rule {r}: unknown system {r[key]!r}")
+        if "namePattern" in r:
+            re.compile(r["namePattern"])
+        out.append({k: v for k, v in r.items() if k != "note"})
+    return out
 
 
 def main():
@@ -112,7 +126,8 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "tables" / "match-table.json"))
     args = ap.parse_args()
     table = build(load_state(args), load_json(args.models_dev), load_json(ROOT / "data" / "overlay.json"),
-                  load_json(ROOT / "data" / "credit.json"), args.snapshot_date)
+                  load_json(ROOT / "data" / "credit.json"), args.snapshot_date,
+                  load_json(ROOT / "data" / "clients.json"))
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

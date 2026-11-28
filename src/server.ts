@@ -4,7 +4,11 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { createMcpServer } from './mcp.js';
-import { SightingLimiter, sightingKey, type ClientSelfReport, type SightingSource, type Store } from './store.js';
+import { SightingLimiter, sightingKey, type ClientSelfReport, type SightingSource, type StampRecord, type Store } from './store.js';
+import { Table, type MatchTable as MatchTableData } from './rules/table.js';
+import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
+import { stamp } from './rules/stamp.js';
+import type { Frame } from './rules/identify.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -49,17 +53,35 @@ class MatchTable {
   private mtime = 0;
   private text = '';
   private sources: unknown = null;
+  private table: Table | null = null;
   constructor(private path: string) {}
   current() {
     const mtime = statSync(this.path).mtimeMs;
     if (mtime !== this.mtime) {
       const text = readFileSync(this.path, 'utf8');
-      const parsed = JSON.parse(text) as { schema?: unknown; sources?: unknown };
-      if (parsed.schema !== 1) throw new Error(`match table schema ${String(parsed.schema)} is not supported`);
-      this.text = text; this.sources = parsed.sources ?? null; this.mtime = mtime;
+      const table = new Table(JSON.parse(text) as MatchTableData);
+      this.text = text; this.sources = table.t.sources ?? null; this.table = table; this.mtime = mtime;
     }
-    return { text: this.text, sources: this.sources };
+    return { text: this.text, sources: this.sources, table: this.table! };
   }
+}
+
+const clipText = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+
+/** Keep only what describes the client. Anything else a caller sends is dropped, never stored. */
+export function sanitizeFrame(raw: unknown): Frame {
+  const f = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+  const ci = obj(f.clientInfo);
+  const turn = obj(obj(f.meta)?.['x-codex-turn-metadata']);
+  const oauth = obj(f.oauth);
+  return {
+    clientInfo: ci ? { name: clipText(ci.name), title: clipText(ci.title), version: clipText(ci.version), model: clipText(ci.model) } : null,
+    userAgent: clipText(f.userAgent),
+    metaKeys: Array.isArray(f.metaKeys) ? f.metaKeys.filter((k): k is string => typeof k === 'string').slice(0, 50).map(k => k.slice(0, 100)) : [],
+    meta: turn ? { 'x-codex-turn-metadata': { model: clipText(turn.model), reasoning_effort: clipText(turn.reasoning_effort) } } : null,
+    oauth: oauth ? { clientId: clipText(oauth.clientId), redirectUri: clipText(oauth.redirectUri, 500) } : null,
+  };
 }
 
 export function createApp(options: AppOptions) {
@@ -108,6 +130,43 @@ export function createApp(options: AppOptions) {
     await transport.handleRequest(req, res, body);
   }
 
+  async function handleStamp(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
+    const app = clipText(body.app, 64);
+    if (!app) throw new HttpError(400, 'app is required.');
+    if (typeof body.creditWorthy !== 'boolean') throw new HttpError(400, 'creditWorthy must be a boolean.');
+    const mixedDefault = body.mixedDefault ?? 'humanPrimary';
+    if (!(COLLABORATION as readonly unknown[]).includes(mixedDefault)) throw new HttpError(400, 'mixedDefault is not a collaboration mode.');
+    const provenance = body.provenance ?? null;
+    if (provenance !== null && (typeof provenance !== 'object' || Array.isArray(provenance))) {
+      throw new HttpError(400, 'provenance must be an object when present.');
+    }
+    const frame = sanitizeFrame(body.frame);
+    const result = stamp(table.current().table, {
+      frame, provenance: provenance as Provenance | null, creditWorthy: body.creditWorthy, mixedDefault: mixedDefault as Collaboration,
+    });
+    const c = result.client;
+    const record: StampRecord = {
+      capturedAt: new Date().toISOString(), app, tool: clipText(body.tool, 100), creditWorthy: body.creditWorthy,
+      changed: result.changed,
+      client: c.system
+        ? { system: c.system, matched: c.matched, via: c.via, clientName: c.clientName, model: c.model, modelSource: c.modelSource, reasoning: c.reasoning }
+        : { unidentified: true, clientName: c.clientName },
+      collaboration: (result.provenance.collaboration as string | undefined) ?? null,
+    };
+    try {
+      store.recordStamp(record);
+      if (!c.system && frame.clientInfo?.name) {
+        sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
+          userAgent: frame.userAgent ?? null }, 'stamp');
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ message: 'stamp persistence failed', error: String(error) }));
+    }
+    return send(res, 200, result);
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -129,6 +188,10 @@ export function createApp(options: AppOptions) {
       return send(res, s ? 202 : 429, s ? { accepted: true, key: s.key } : { accepted: false, error: 'Rate limited.' });
     }
     if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: store.listProbes() });
+    if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
+    if (path === '/api/stamps' && req.method === 'GET') {
+      return send(res, 200, { stamps: store.listStamps(100, url.searchParams.get('app') ?? undefined) });
+    }
     throw new HttpError(404, 'Not found.');
   }
 

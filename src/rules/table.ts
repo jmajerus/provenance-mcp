@@ -1,0 +1,82 @@
+import { readFileSync } from 'node:fs';
+
+/** Match table, schema 1 (docs/DESIGN.md, "Match table, schema 1"). */
+export interface TableSystem {
+  slug: string; label: string; altLabels: string[]; status: string; provider: string | null;
+  links?: { uri: string; match: string }[];
+}
+export interface TableModel { id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null }
+export interface TableOverlay { label: string; model: string | null; local?: boolean; systems?: string[] }
+export interface ClientFingerprint {
+  system: string;
+  /** Credit a different system than the one matched (the Claude-family rule: claude-code → claude). */
+  creditAs?: string;
+  nameEquals?: string[];
+  /** Case-insensitive regular expression on clientInfo.name. */
+  namePattern?: string;
+  titleEquals?: string[];
+  /** Any of these _meta keys present. */
+  metaKeys?: string[];
+  userAgentEquals?: string[];
+  /** Host of the Access-attested OAuth redirect URI. */
+  redirectHosts?: string[];
+  note?: string;
+}
+export interface MatchTable {
+  schema: 1;
+  sources: Record<string, unknown>;
+  providers: { slug: string; label: string; status: string }[];
+  systems: TableSystem[];
+  makers: { id: string; label: string }[];
+  models: TableModel[];
+  overlay: TableOverlay[];
+  credit: { templates: Record<string, string>; preferred: string; maxLength: number };
+  /** Additive in schema 1: client identification rules, in priority order. */
+  clients?: ClientFingerprint[];
+}
+
+/** N(s): trimmed, whitespace collapsed, lowercased (conformance/README.md, "Normalisation"). */
+export const N = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Indexed view of a match table. */
+export class Table {
+  readonly makers: Map<string, string>;
+  readonly providerKeys = new Set<string>();
+  readonly providerLabels = new Map<string, string>();
+  readonly systems = new Map<string, { system: TableSystem; match: 'label' | 'altLabel' }>();
+  readonly systemsBySlug = new Map<string, TableSystem>();
+  readonly modelsById = new Map<string, TableModel>();
+  readonly modelsByBareId = new Map<string, TableModel[]>();
+  readonly makerModelsByName = new Map<string, TableModel[]>();
+  readonly overlayByLabel = new Map<string, TableOverlay>();
+
+  constructor(readonly t: MatchTable) {
+    if (t.schema !== 1) throw new Error(`match table schema ${String(t.schema)} is not supported`);
+    this.makers = new Map(t.makers.map(m => [m.id, m.label]));
+    for (const p of t.providers) {
+      this.providerKeys.add(N(p.label)); this.providerKeys.add(N(p.slug));
+      this.providerLabels.set(p.slug, p.label);
+    }
+    for (const s of t.systems) {
+      this.systemsBySlug.set(s.slug, s);
+      for (const alt of s.altLabels) if (!this.systems.has(N(alt))) this.systems.set(N(alt), { system: s, match: 'altLabel' });
+    }
+    for (const s of t.systems) this.systems.set(N(s.label), { system: s, match: 'label' });
+    for (const m of t.models) {
+      this.modelsById.set(m.id.toLowerCase(), m);
+      const bare = m.id.slice(m.id.indexOf('/') + 1).toLowerCase();
+      if (!this.modelsByBareId.has(bare)) this.modelsByBareId.set(bare, []);
+      this.modelsByBareId.get(bare)!.push(m);
+      if (this.makers.has(m.provider)) {
+        const key = N(m.name);
+        if (!this.makerModelsByName.has(key)) this.makerModelsByName.set(key, []);
+        this.makerModelsByName.get(key)!.push(m);
+      }
+    }
+    for (const o of t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
+  }
+
+  static load(path: string) { return new Table(JSON.parse(readFileSync(path, 'utf8')) as MatchTable); }
+
+  pickerLabelFor(id: string) { return this.t.overlay.find(o => o.model === id)?.label ?? null; }
+}

@@ -1,5 +1,13 @@
 # Migration from Concept Clusters (2026-11-27)
 
+> **Revised 2026-11-28:** CC does not embed a shared package. It calls
+> provenance-mcp's `POST /api/stamp` from `stampDocumentAssistanceFromMcp`
+> (docs/DESIGN.md, "Stamping service"). The generic logic listed below now
+> lives in the service (`src/rules/`); CC keeps its credit policy, its
+> document editors, legacy byline parsing and its audit table. Step 4 then
+> removes `mcpClientIdentity.js` fingerprints, `authoringHosts.js` and the
+> model-suggestion list in favour of the service and its match table.
+
 What moves from Concept Clusters (CC) into provenance-mcp and the shared
 package, and what stays behind. The CC session read its own code to produce
 this. Paths below are relative to the `concept-clusters` repo.

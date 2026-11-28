@@ -9,8 +9,9 @@ iasp-mcp). It holds:
 - a small LAN service.
 
 The "-mcp" suffix is about *watching* MCP traffic, not offering tools.
-Provenance is stamped by the servers agents write through, at their own
-invocation boundary. Agents never call a provenance tool.
+Write servers that agents connect to directly call `POST /api/stamp` from
+their own tool handlers. Agents never call a provenance tool, and read-only
+applications don't stamp.
 
 ## The service
 
@@ -20,6 +21,8 @@ invocation boundary. Agents never call a provenance tool.
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
 | `GET /api/match-table` | The current match table (schema 1). |
 | `GET /api/sightings` | The unknown-client queue, for review. |
+| `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
+| `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
 | `GET /api/probes` | Recent probe records. |
 
@@ -47,4 +50,4 @@ Environment variables:
 
 Regenerate it with [scripts/build_match_table.py](scripts/build_match_table.py)
 from terminology-mcp's `/api/state`, a models.dev `api.json`,
-[data/overlay.json](data/overlay.json) and [data/credit.json](data/credit.json).
+[data/overlay.json](data/overlay.json), [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).

@@ -1,0 +1,17 @@
+{
+  "note": "Client identification rules, in priority order. First match wins. Ported from Concept Clusters modules/mcpClientIdentity.js HOST_FINGERPRINTS (2026-11-28) plus measured redirect-URI rules. 'system' is a generative-systems slug; 'creditAs' applies the Claude-family rule. Name patterns are case-insensitive.",
+  "clients": [
+    { "system": "claude", "redirectHosts": ["claude.ai"], "note": "Access oauth claim client_redirect_uri https://claude.ai/api/mcp/auth_callback (probed 2026-11-28). Attested by Access; outranks clientInfo, which says claude-code." },
+    { "system": "cursor", "nameEquals": ["cursor-vscode"], "namePattern": "^cursor\\b" },
+    { "system": "claude-code", "creditAs": "claude", "nameEquals": ["claude-code"], "namePattern": "^claude-code\\b", "note": "claude.ai web also reports itself as claude-code, so the frame credits Claude; only an editor marks Claude Code." },
+    { "system": "claude", "nameEquals": ["Anthropic/ClaudeAI", "Anthropic/Toolbox"], "namePattern": "ClaudeAI", "note": "Anthropic/Toolbox seen during claude.ai connector setup (2026-11-28)." },
+    { "system": "copilot", "nameEquals": ["Visual Studio Code"], "namePattern": "visual studio code", "metaKeys": ["vscode.conversationId", "vscode.requestId"] },
+    { "system": "gemini-cli", "nameEquals": ["gemini-cli-mcp-client"], "namePattern": "gemini-cli" },
+    { "system": "muse-code", "nameEquals": ["muse-code", "tbh"], "namePattern": "^muse-(?:.+-)?contributor(?:\\s*·\\s*.+)?$", "note": "tbh is Meta's internal Muse Code runtime name; exact match only." },
+    { "system": "muse", "nameEquals": ["muse"], "namePattern": "^muse(?:[-/\\s]|$)" },
+    { "system": "codex", "nameEquals": ["codex-mcp-client"], "titleEquals": ["Codex"], "namePattern": "^codex\\b" },
+    { "system": "kilo-code", "nameEquals": ["kilo", "kilo-code"], "namePattern": "^kilo-code\\b" },
+    { "system": "zcode", "nameEquals": ["zcode"], "namePattern": "^zcode\\b" },
+    { "system": "claude", "userAgentEquals": ["Claude-User"], "note": "Claude-User without matching clientInfo maps to Claude web." }
+  ]
+}
