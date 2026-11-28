@@ -15,7 +15,7 @@ export interface Frame {
   oauth?: { clientId?: string | null; redirectUri?: string | null } | null;
 }
 
-export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent';
+export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent' | 'reviewedName';
 
 export interface Identity {
   /** generative-systems slug the frame matched, before the Claude-family rule. */
@@ -59,6 +59,9 @@ function matchRule(rule: ClientFingerprint, f: { name: string; title: string; me
   return null;
 }
 
+const isAgentOnly = (r: ClientFingerprint) => !!r.userAgentEquals?.length
+  && !r.nameEquals?.length && !r.namePattern && !r.titleEquals?.length && !r.metaKeys?.length && !r.redirectHosts?.length;
+
 /** Muse's contributor client name carries model and reasoning: "muse-spark-1.3-contributor · high". */
 function museDetails(name: string) {
   const m = /^muse-(.+?)-contributor(?:\s*·\s*(.+))?$/i.exec(name);
@@ -71,14 +74,24 @@ function museDetails(name: string) {
  * Identify the client from the frame. Rules come from the match table, in priority order; the first that
  * matches wins. An observed model (Codex turn metadata, Muse's client name) beats a self-declared one.
  */
-export function identify(table: Table, frame: Frame): Identity {
+export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<string, string>): Identity {
   const name = text(frame.clientInfo?.name);
   const title = text(frame.clientInfo?.title);
   const userAgent = text(frame.userAgent);
   const f = { name, title, userAgent, metaKeys: frame.metaKeys ?? [], host: redirectHost(frame.oauth?.redirectUri) };
   const clientName = name || title || userAgent || null;
   const declared = text(frame.clientInfo?.model) || null;
-  for (const rule of table.t.clients ?? []) {
+  const rules = table.t.clients ?? [];
+  // Table rules first, then names a reviewer mapped to a system ('altLabel' sightings), then user-agent-only
+  // rules, so a reviewed name outranks the generic Claude-User fallback.
+  const strong = rules.filter(r => !isAgentOnly(r));
+  const weak = rules.filter(isAgentOnly);
+  const learned = name ? reviewed?.get(name.trim().replace(/\s+/g, ' ').toLowerCase()) : undefined;
+  const ordered: (ClientFingerprint | 'reviewed')[] = [...strong, ...(learned ? ['reviewed' as const] : []), ...weak];
+  for (const rule of ordered) {
+    if (rule === 'reviewed') {
+      return { matched: learned!, system: learned!, via: 'reviewedName', clientName, model: declared, modelSource: declared ? 'declared' : null, reasoning: null };
+    }
     const via = matchRule(rule, f);
     if (!via) continue;
     let model: string | null = null; let reasoning: string | null = null; let modelSource: Identity['modelSource'] = null;

@@ -22,6 +22,7 @@ applications don't stamp.
 | `GET /api/match-table` | The current match table (schema 1). |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
+| `POST /api/sightings/{key}/propose` | Propose a `newSystem` sighting to terminology-mcp: `{label, provider, slug?, scopeNote?}`. |
 | `POST /api/sightings/reclassify` | Re-run automatic classification after the match table changes. |
 | `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
@@ -66,8 +67,22 @@ Every client name seen gets a status:
 Automatic statuses are recomputed when the table changes, on start and with
 `/api/sightings/reclassify`. A reviewer's decision is never overwritten.
 Classification looks only at the client's name. A user agent alone, such as
-`Claude-User`, doesn't make an unknown name known. Proposing to terminology-mcp
-is a separate step; it isn't automated yet.
+`Claude-User`, doesn't make an unknown name known.
+
+What a decision does:
+
+- **`altLabel`** takes effect in this service at once: stamps from a client
+  with that name identify the chosen system. Raw client ids such as
+  `cursor-vscode` belong here, not in the vocabulary, because authors don't
+  write them in credits. A human-facing name can also go to the vocabulary as
+  an alternative label once terminology-mcp has `propose_change`, which is
+  planned; until then, add it in terminology-mcp's editor.
+- **`newSystem`** is proposed with `POST /api/sightings/{key}/propose`. That
+  creates a provisional system under the provider, with the sighting as
+  evidence (names, versions, dates, count) and a retry-safe `requestId`. The
+  outcome, accepted or refused, is kept on the sighting as `proposal`. Use the
+  slug that Concept Clusters will use as the client id; slugs are frozen once
+  published. Proposals go to terminology-mcp on the LAN (`TERMINOLOGY_URL`).
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an
 Access assertion, using the same guard as terminology-mcp.
@@ -87,6 +102,7 @@ Environment variables:
 - `PROVENANCE_DB`, the SQLite path;
 - `PROVENANCE_MATCH_TABLE`, which defaults to the committed table;
 - `PROVENANCE_LAN_HOSTS`;
+- `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
 
 ## Match table

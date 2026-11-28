@@ -7,6 +7,7 @@ import { createMcpServer } from './mcp.js';
 import { REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
   type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
+import { TerminologyClient } from './terminology.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { stamp } from './rules/stamp.js';
@@ -18,6 +19,8 @@ export interface AppOptions {
   store: Store;
   access: RequestAccessConfig;
   matchTablePath: string;
+  /** terminology-mcp base URL, for proposals. Defaults to the LAN address. */
+  terminologyUrl?: string;
   limiter?: SightingLimiter;
   /** Test hook: JWKS for Access tokens. */
   keys?: JWTVerifyGetKey;
@@ -90,6 +93,7 @@ export function createApp(options: AppOptions) {
   const { store, access, keys } = options;
   const limiter = options.limiter ?? new SightingLimiter();
   const table = new MatchTable(options.matchTablePath);
+  const terminology = new TerminologyClient(options.terminologyUrl ?? 'http://terminology-mcp.localdomain:8000');
 
   const sight = (report: ClientSelfReport, source: SightingSource) => {
     if (typeof report.name !== 'string' || !report.name.trim()) return null;
@@ -171,7 +175,7 @@ export function createApp(options: AppOptions) {
     const frame = sanitizeFrame(body.frame);
     const result = stamp(table.current().table, {
       frame, provenance: provenance as Provenance | null, creditWorthy: body.creditWorthy, mixedDefault: mixedDefault as Collaboration,
-      modelForm,
+      modelForm, reviewedNames: store.reviewedNames(),
     });
     const c = result.client;
     const record: StampRecord = {
@@ -213,6 +217,48 @@ export function createApp(options: AppOptions) {
     return send(res, 200, { sighting: updated });
   }
 
+  /**
+   * Propose a sighting a reviewer marked newSystem to generative-systems, as a provisional system under its
+   * provider. The evidence is the sighting itself. The outcome, accepted or refused, is kept on the sighting.
+   */
+  async function handlePropose(key: string, req: IncomingMessage, res: ServerResponse) {
+    const s = store.getSighting(key);
+    if (!s) throw new HttpError(404, 'No such sighting.');
+    if (s.status !== 'newSystem') throw new HttpError(409, 'Review the sighting as newSystem before proposing it.');
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const label = clipText(body?.label, 100);
+    const provider = clipText(body?.provider, 64);
+    const slug = clipText(body?.slug, 64);
+    if (!label) throw new HttpError(400, 'label is required: the system\'s display name.');
+    if (!provider || !table.current().table.t.providers.some(p => p.slug === provider)) {
+      throw new HttpError(400, 'provider must be an existing generative-systems provider slug.');
+    }
+    if (slug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new HttpError(400, 'slug must be lowercase words joined by hyphens.');
+    let reply;
+    try {
+      reply = await terminology.propose({
+        label, provider, slug, scopeNote: clipText(body?.scopeNote, 500), requestId: `sighting:${s.key}`,
+        evidence: {
+          source: 'provenance-mcp sightings', sighting: s.key, names: s.names, titles: s.titles, versions: s.versions,
+          userAgents: s.userAgents, sources: s.sources, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count,
+          ...(s.note ? { reviewNote: s.note } : {}),
+        },
+      });
+    } catch (error) {
+      const sighting = store.setProposal(key, { at: new Date().toISOString(), ok: false, status: 0, error: `terminology-mcp unreachable: ${String(error)}` });
+      return send(res, 502, { sighting, error: 'terminology-mcp is unreachable.' });
+    }
+    const ok = reply.status === 200 || reply.status === 201;
+    const term = reply.body.term as { id: string; slug: string; label: string; status: string } | undefined;
+    const sighting = store.setProposal(key, {
+      at: new Date().toISOString(), ok, status: reply.status,
+      ...(ok ? { term: term ? { id: term.id, slug: term.slug, label: term.label, status: term.status } : null,
+        change: (reply.body.change as number | undefined) ?? null }
+        : { reason: (reply.body.reason as string | undefined) ?? null, error: (reply.body.error as string | undefined) ?? null }),
+    });
+    return send(res, ok ? 200 : 422, { sighting, terminology: reply });
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -233,6 +279,8 @@ export function createApp(options: AppOptions) {
     if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: reclassifyAll() });
     const review = /^\/api\/sightings\/([^/]+)\/review$/.exec(path);
     if (review && req.method === 'POST') return handleReview(decodeURIComponent(review[1]), req, res);
+    const propose = /^\/api\/sightings\/([^/]+)\/propose$/.exec(path);
+    if (propose && req.method === 'POST') return handlePropose(decodeURIComponent(propose[1]), req, res);
     if (path === '/api/sightings' && req.method === 'POST') {
       const body = await readJson(req) as Partial<ClientSelfReport> | null;
       if (!body || typeof body.name !== 'string' || !body.name.trim()) throw new HttpError(400, 'name is required.');

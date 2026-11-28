@@ -49,6 +49,20 @@ export interface Sighting {
   note: string | null;
   reviewedAt: string | null;
   automatic: boolean;
+  /** Outcome of proposing this sighting to generative-systems, when attempted. */
+  proposal: ProposalOutcome | null;
+}
+
+export interface ProposalOutcome {
+  at: string;
+  ok: boolean;
+  status: number;
+  /** On success: the provisional term terminology-mcp created. */
+  term?: { id: string; slug: string; label: string; status: string } | null;
+  change?: number | null;
+  /** On refusal: terminology-mcp's reason and message. */
+  reason?: string | null;
+  error?: string | null;
 }
 
 export interface ProbeRecord {
@@ -126,7 +140,8 @@ export class Store {
       ) STRICT;
     `);
     const columns = new Set((this.db.prepare('PRAGMA table_info(sightings)').all() as { name: string }[]).map(c => c.name));
-    for (const [name, type] of [['system', 'TEXT'], ['note', 'TEXT'], ['reviewed_at', 'TEXT'], ['automatic', 'INTEGER NOT NULL DEFAULT 1']]) {
+    for (const [name, type] of [['system', 'TEXT'], ['note', 'TEXT'], ['reviewed_at', 'TEXT'], ['automatic', 'INTEGER NOT NULL DEFAULT 1'],
+      ['proposal', 'TEXT']]) {
       if (!columns.has(name)) this.db.exec(`ALTER TABLE sightings ADD COLUMN ${name} ${type}`);
     }
   }
@@ -136,6 +151,21 @@ export class Store {
     const result = this.db.prepare(`UPDATE sightings SET status = ?, system = ?, note = ?, reviewed_at = ?, automatic = ? WHERE key = ?`)
       .run(review.status, review.system ?? null, review.note ?? null, now.toISOString(), review.automatic ? 1 : 0, key);
     return result.changes ? this.getSighting(key) : null;
+  }
+
+  setProposal(key: string, outcome: ProposalOutcome) {
+    this.db.prepare('UPDATE sightings SET proposal = ? WHERE key = ?').run(JSON.stringify(outcome), key);
+    return this.getSighting(key);
+  }
+
+  /** Every raw name of a sighting a reviewer mapped to a system, normalised → system slug. */
+  reviewedNames(): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const s of this.listSightings('altLabel')) {
+      if (!s.system) continue;
+      for (const n of s.names) map.set(sightingKey(n), s.system);
+    }
+    return map;
   }
 
   listSightings(status?: SightingStatus): Sighting[] {
@@ -155,6 +185,7 @@ export class Store {
     const s: Sighting = existing ?? {
       key, names: [], titles: [], versions: [], userAgents: [], sources: [],
       firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed', system: null, note: null, reviewedAt: null, automatic: true,
+      proposal: null,
     };
     addTo(s.names, name);
     addTo(s.titles, clip(report.title));
@@ -221,6 +252,7 @@ function rowToSighting(row: Record<string, unknown>): Sighting {
     note: (row.note as string | null) ?? null,
     reviewedAt: (row.reviewed_at as string | null) ?? null,
     automatic: row.automatic === undefined ? true : row.automatic === 1,
+    proposal: typeof row.proposal === 'string' ? JSON.parse(row.proposal) : null,
   };
 }
 

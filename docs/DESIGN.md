@@ -404,6 +404,21 @@ sighting.
   name, `infrastructure` for gateways (`infrastructure` in the match table,
   e.g. the Cloudflare MCP portal), otherwise `unreviewed`. A reviewer's
   decision is never overwritten by classification.
+- **Effects of a decision (2026-11-28):**
+  - `altLabel` takes effect in the service at once: the sighting's raw names
+    identify the chosen system in stamps. They rank after the table's rules,
+    and before user-agent-only fallbacks.
+  - Raw protocol client ids are identification data, not vocabulary
+    alternative labels. Authors don't write them, and as alternative labels
+    they would start matching written credits.
+  - Human-facing names can be proposed as alternative labels once
+    terminology-mcp ships `propose_change`.
+  - `newSystem` is proposed with `POST /api/sightings/{key}/propose`, which
+    creates a provisional term under the provider, by stable id, with the
+    sighting as evidence. The outcome is kept on the sighting.
+  - `generative-systems` currently requires a source term for every
+    proposal, so evidence-only proposals are refused until its
+    `proposalSource` is `optional`.
 - **Review,** in the central editor, or today with
   `POST /api/sightings/{key}/review`. Each sighting gets one of three outcomes:
   - **new system:** propose it to `generative-systems`;

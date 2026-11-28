@@ -19,6 +19,8 @@ export interface StampInput {
    * renders without the match table.
    */
   modelForm?: 'id' | 'label';
+  /** Client names a reviewer mapped to a system (normalised name → slug). */
+  reviewedNames?: ReadonlyMap<string, string>;
 }
 
 export interface StampResult {
@@ -79,7 +81,7 @@ function entryFor(table: Table, label: string, m: ReturnType<typeof stampedModel
  * Mirrors Concept Clusters' stampDocumentAssistanceFromMcp, minus its puzzle-specific credit policy.
  */
 export function stamp(table: Table, input: StampInput): StampResult {
-  const client = identify(table, input.frame);
+  const client = identify(table, input.frame, input.reviewedNames);
   const mixedDefault = input.mixedDefault ?? 'humanPrimary';
   const form = input.modelForm ?? 'id';
   const before: Provenance = isObject(input.provenance) ? input.provenance : {};
