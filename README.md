@@ -20,11 +20,54 @@ applications don't stamp.
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
 | `GET /api/match-table` | The current match table (schema 1). |
-| `GET /api/sightings` | The unknown-client queue, for review. |
+| `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
+| `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
+| `POST /api/sightings/reclassify` | Re-run automatic classification after the match table changes. |
 | `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
 | `GET /api/probes` | Recent probe records. |
+
+## The one MCP tool: `probe_mcp_client`
+
+Agents get exactly one tool here, and they never need it for provenance:
+write servers stamp on their own. The probe is for **calibration**: it shows
+how a client identifies itself, so its identification rule can be written or
+checked. Use it once whenever you connect a new client or a new version of
+one, such as Claude Code, Cursor or Codex.
+
+1. Connect the client **directly** to `https://provenance-mcp.majerus.us/mcp`,
+   not through the Authoring portal, which hides the client.
+2. Ask it to call `probe_mcp_client` with a short label, e.g.
+   `{"label": "cursor"}`.
+3. Read the record at `GET /api/probes`. Also check `GET /api/sightings`,
+   because the connection's `initialize` is recorded there.
+
+A probe records the user agent, the request metadata keys (never their
+values), any per-request clientInfo, and the Cloudflare Access token's shape.
+From the token, only its claim names and client fields are kept, such as
+`oauth.client_redirect_uri` (`https://claude.ai/api/mcp/auth_callback` for
+Claude web). The user's subject and email are never kept. New findings go
+into [data/clients.json](data/clients.json).
+
+## Sightings review
+
+Every client name seen gets a status:
+
+| Status | Set by | Meaning |
+|---|---|---|
+| `known` | automatically | The match table's client rules recognise the name (`system` says which) |
+| `infrastructure` | automatically | A gateway, such as the Cloudflare MCP portal (`mcp-client`, user agent `Cloudflare-MCP-Portal`), never a client |
+| `unreviewed` | automatically | Not recognised yet |
+| `newSystem` | reviewer | Propose it to `generative-systems` |
+| `altLabel` | reviewer | Another name for an existing system (`system`). Propose the raw name as an alternative label. |
+| `ignored` | reviewer | Test scripts, inspectors and the like |
+
+Automatic statuses are recomputed when the table changes, on start and with
+`/api/sightings/reclassify`. A reviewer's decision is never overwritten.
+Classification looks only at the client's name. A user agent alone, such as
+`Claude-User`, doesn't make an unknown name known. Proposing to terminology-mcp
+is a separate step; it isn't automated yet.
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an
 Access assertion, using the same guard as terminology-mcp.

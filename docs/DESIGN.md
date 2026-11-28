@@ -400,7 +400,12 @@ sighting.
 - **Queue entry:** normalised name, raw names, titles, versions and user agents
   seen, sources, first and last seen, count. Repeat sightings merge by
   normalised name. Intake is rate-limited per name, and on new names overall.
-- **Review,** in the central editor. Each sighting gets one of three outcomes:
+- **Automatic status:** `known` when the table's client rules recognise the
+  name, `infrastructure` for gateways (`infrastructure` in the match table,
+  e.g. the Cloudflare MCP portal), otherwise `unreviewed`. A reviewer's
+  decision is never overwritten by classification.
+- **Review,** in the central editor, or today with
+  `POST /api/sightings/{key}/review`. Each sighting gets one of three outcomes:
   - **new system:** propose it to `generative-systems`;
   - **same as an existing system:** propose the raw name as an alt label, e.g. `cursor-vscode` → Cursor;
   - **ignore,** e.g. MCP Inspector or test scripts.

@@ -101,6 +101,8 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         "overlay": out_overlay,
         "credit": {k: credit[k] for k in ("templates", "preferred", "maxLength")},
         **({"clients": check_clients(clients["clients"], system_slugs)} if clients else {}),
+        **({"infrastructure": [{k: v for k, v in r.items() if k != "note"} for r in clients.get("infrastructure", [])]}
+           if clients else {}),
     }
 
 

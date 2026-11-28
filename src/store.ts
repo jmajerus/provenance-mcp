@@ -7,7 +7,25 @@ import Database from 'better-sqlite3';
  */
 
 export type SightingSource = 'initialize' | 'probe' | 'forward' | 'stamp';
-export type SightingStatus = 'unreviewed' | 'newSystem' | 'altLabel' | 'ignored';
+/**
+ * Review status. Set automatically: 'known' (the match table's client rules recognise it) and
+ * 'infrastructure' (a gateway such as the Cloudflare MCP portal, never a client). Set by a reviewer:
+ * 'newSystem' (propose to generative-systems), 'altLabel' (another name for `system`), 'ignored'.
+ */
+export const SIGHTING_STATUSES = ['unreviewed', 'known', 'infrastructure', 'newSystem', 'altLabel', 'ignored'] as const;
+export type SightingStatus = typeof SIGHTING_STATUSES[number];
+/** Statuses a reviewer may set. */
+export const REVIEW_STATUSES = ['unreviewed', 'newSystem', 'altLabel', 'ignored'] as const;
+export type ReviewStatus = typeof REVIEW_STATUSES[number];
+
+export interface SightingReview {
+  status: SightingStatus;
+  /** generative-systems slug: the recognised system ('known') or the one this is another name for ('altLabel'). */
+  system?: string | null;
+  note?: string | null;
+  /** True when set by classification, false when set by a reviewer. */
+  automatic: boolean;
+}
 
 export interface ClientSelfReport {
   name: string;
@@ -27,6 +45,10 @@ export interface Sighting {
   lastSeen: string;
   count: number;
   status: SightingStatus;
+  system: string | null;
+  note: string | null;
+  reviewedAt: string | null;
+  automatic: boolean;
 }
 
 export interface ProbeRecord {
@@ -103,6 +125,24 @@ export class Store {
         record TEXT NOT NULL
       ) STRICT;
     `);
+    const columns = new Set((this.db.prepare('PRAGMA table_info(sightings)').all() as { name: string }[]).map(c => c.name));
+    for (const [name, type] of [['system', 'TEXT'], ['note', 'TEXT'], ['reviewed_at', 'TEXT'], ['automatic', 'INTEGER NOT NULL DEFAULT 1']]) {
+      if (!columns.has(name)) this.db.exec(`ALTER TABLE sightings ADD COLUMN ${name} ${type}`);
+    }
+  }
+
+  /** Set a sighting's review status. Returns the updated sighting, or null when it doesn't exist. */
+  setReview(key: string, review: SightingReview, now = new Date()): Sighting | null {
+    const result = this.db.prepare(`UPDATE sightings SET status = ?, system = ?, note = ?, reviewed_at = ?, automatic = ? WHERE key = ?`)
+      .run(review.status, review.system ?? null, review.note ?? null, now.toISOString(), review.automatic ? 1 : 0, key);
+    return result.changes ? this.getSighting(key) : null;
+  }
+
+  listSightings(status?: SightingStatus): Sighting[] {
+    const rows = (status
+      ? this.db.prepare('SELECT * FROM sightings WHERE status = ? ORDER BY last_seen DESC').all(status)
+      : this.db.prepare('SELECT * FROM sightings ORDER BY last_seen DESC').all()) as Record<string, unknown>[];
+    return rows.map(rowToSighting);
   }
 
   /** Record one self-report. Returns the updated sighting, or null when the name is unusable. */
@@ -114,7 +154,7 @@ export class Store {
     const existing = this.getSighting(key);
     const s: Sighting = existing ?? {
       key, names: [], titles: [], versions: [], userAgents: [], sources: [],
-      firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed',
+      firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed', system: null, note: null, reviewedAt: null, automatic: true,
     };
     addTo(s.names, name);
     addTo(s.titles, clip(report.title));
@@ -124,12 +164,13 @@ export class Store {
     s.lastSeen = at;
     s.count += 1;
     this.db.prepare(`
-      INSERT INTO sightings (key, names, titles, versions, user_agents, sources, first_seen, last_seen, count, status)
-      VALUES (@key, @names, @titles, @versions, @userAgents, @sources, @firstSeen, @lastSeen, @count, @status)
+      INSERT INTO sightings (key, names, titles, versions, user_agents, sources, first_seen, last_seen, count, status, automatic)
+      VALUES (@key, @names, @titles, @versions, @userAgents, @sources, @firstSeen, @lastSeen, @count, @status, 1)
       ON CONFLICT(key) DO UPDATE SET names = @names, titles = @titles, versions = @versions,
         user_agents = @userAgents, sources = @sources, last_seen = @lastSeen, count = @count
     `).run({
-      ...s, names: JSON.stringify(s.names), titles: JSON.stringify(s.titles), versions: JSON.stringify(s.versions),
+      key: s.key, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, status: s.status,
+      names: JSON.stringify(s.names), titles: JSON.stringify(s.titles), versions: JSON.stringify(s.versions),
       userAgents: JSON.stringify(s.userAgents), sources: JSON.stringify(s.sources),
     });
     return s;
@@ -138,11 +179,6 @@ export class Store {
   getSighting(key: string): Sighting | null {
     const row = this.db.prepare('SELECT * FROM sightings WHERE key = ?').get(key) as Record<string, unknown> | undefined;
     return row ? rowToSighting(row) : null;
-  }
-
-  listSightings(): Sighting[] {
-    return (this.db.prepare('SELECT * FROM sightings ORDER BY last_seen DESC').all() as Record<string, unknown>[])
-      .map(rowToSighting);
   }
 
   recordProbe(record: ProbeRecord) {
@@ -181,6 +217,10 @@ function rowToSighting(row: Record<string, unknown>): Sighting {
     lastSeen: row.last_seen as string,
     count: row.count as number,
     status: row.status as SightingStatus,
+    system: (row.system as string | null) ?? null,
+    note: (row.note as string | null) ?? null,
+    reviewedAt: (row.reviewed_at as string | null) ?? null,
+    automatic: row.automatic === undefined ? true : row.automatic === 1,
   };
 }
 

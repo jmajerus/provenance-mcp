@@ -4,7 +4,9 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { createMcpServer } from './mcp.js';
-import { SightingLimiter, sightingKey, type ClientSelfReport, type SightingSource, type StampRecord, type Store } from './store.js';
+import { REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
+  type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
+import { classifySighting } from './rules/classify.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { stamp } from './rules/stamp.js';
@@ -93,8 +95,30 @@ export function createApp(options: AppOptions) {
     if (typeof report.name !== 'string' || !report.name.trim()) return null;
     const key = sightingKey(report.name);
     if (!limiter.allow(key, !store.getSighting(key))) return null;
-    return store.recordSighting(report, source);
+    const s = store.recordSighting(report, source);
+    return s ? classify(s.key) ?? s : null;
   };
+
+  /** Apply automatic classification to one sighting; reviewer decisions are left alone. */
+  const classify = (key: string) => {
+    const s = store.getSighting(key);
+    if (!s) return null;
+    const review = classifySighting(table.current().table, s);
+    if (!review || (review.status === s.status && (review.system ?? null) === s.system && (review.note ?? null) === s.note)) return s;
+    return store.setReview(key, review);
+  };
+  const reclassifyAll = () => {
+    let changed = 0;
+    for (const s of store.listSightings()) {
+      const before = JSON.stringify([s.status, s.system, s.note]);
+      const after = classify(s.key);
+      if (after && JSON.stringify([after.status, after.system, after.note]) !== before) changed += 1;
+    }
+    return changed;
+  };
+  try { reclassifyAll(); } catch (error) {
+    console.error(JSON.stringify({ message: 'sighting classification failed', error: String(error) }));
+  }
 
   /** Every initialize carries clientInfo: record it as a silent check-in. */
   const checkIn = (body: unknown, req: IncomingMessage) => {
@@ -170,6 +194,25 @@ export function createApp(options: AppOptions) {
     return send(res, 200, result);
   }
 
+  /** A reviewer's decision: newSystem, altLabel (with the system it names), ignored, or back to unreviewed. */
+  async function handleReview(key: string, req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const status = body?.status;
+    if (!(REVIEW_STATUSES as readonly unknown[]).includes(status)) {
+      throw new HttpError(400, `status must be one of ${REVIEW_STATUSES.join(', ')}.`);
+    }
+    const system = clipText(body?.system, 64);
+    if (status === 'altLabel' && (!system || !table.current().table.systemsBySlug.has(system))) {
+      throw new HttpError(400, 'altLabel needs system: an existing generative-systems system slug.');
+    }
+    if (status !== 'altLabel' && system) throw new HttpError(400, 'system applies only to altLabel.');
+    if (!store.getSighting(key)) throw new HttpError(404, 'No such sighting.');
+    const updated = status === 'unreviewed'
+      ? classify((store.setReview(key, { status: 'unreviewed', automatic: true }), key))
+      : store.setReview(key, { status: status as ReviewStatus, system, note: clipText(body?.note, 500), automatic: false });
+    return send(res, 200, { sighting: updated });
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -182,7 +225,14 @@ export function createApp(options: AppOptions) {
     if (path === '/api/match-table' && req.method === 'GET') {
       return send(res, 200, table.current().text, { 'cache-control': 'no-cache' });
     }
-    if (path === '/api/sightings' && req.method === 'GET') return send(res, 200, { sightings: store.listSightings() });
+    if (path === '/api/sightings' && req.method === 'GET') {
+      const status = url.searchParams.get('status');
+      if (status && !(SIGHTING_STATUSES as readonly string[]).includes(status)) throw new HttpError(400, 'Unknown status.');
+      return send(res, 200, { sightings: store.listSightings((status as SightingStatus | null) ?? undefined) });
+    }
+    if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: reclassifyAll() });
+    const review = /^\/api\/sightings\/([^/]+)\/review$/.exec(path);
+    if (review && req.method === 'POST') return handleReview(decodeURIComponent(review[1]), req, res);
     if (path === '/api/sightings' && req.method === 'POST') {
       const body = await readJson(req) as Partial<ClientSelfReport> | null;
       if (!body || typeof body.name !== 'string' || !body.name.trim()) throw new HttpError(400, 'name is required.');

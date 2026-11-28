@@ -33,6 +33,8 @@ export interface MatchTable {
   credit: { templates: Record<string, string>; preferred: string; maxLength: number };
   /** Additive in schema 1: client identification rules, in priority order. */
   clients?: ClientFingerprint[];
+  /** Additive in schema 1: gateways whose sightings are never clients (e.g. the Cloudflare MCP portal). */
+  infrastructure?: { label: string; userAgentEquals?: string[]; nameEquals?: string[] }[];
 }
 
 /** N(s): trimmed, whitespace collapsed, lowercased (conformance/README.md, "Normalisation"). */

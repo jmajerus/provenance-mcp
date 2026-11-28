@@ -51388,5 +51388,13 @@
     "Claude-User"
    ]
   }
+ ],
+ "infrastructure": [
+  {
+   "label": "Cloudflare MCP portal",
+   "userAgentEquals": [
+    "Cloudflare-MCP-Portal"
+   ]
+  }
  ]
 }
