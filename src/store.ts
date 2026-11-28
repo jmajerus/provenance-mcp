@@ -1,0 +1,174 @@
+import Database from 'better-sqlite3';
+
+/**
+ * Sightings and probes. Privacy rule (handoff from terminology-mcp): store only what a client says about
+ * itself (name, title, version, user agent, protocol metadata keys). Never a user, Access subject,
+ * session id, IP address or request content.
+ */
+
+export type SightingSource = 'initialize' | 'probe' | 'forward';
+export type SightingStatus = 'unreviewed' | 'newSystem' | 'altLabel' | 'ignored';
+
+export interface ClientSelfReport {
+  name: string;
+  title?: string | null;
+  version?: string | null;
+  userAgent?: string | null;
+}
+
+export interface Sighting {
+  key: string;
+  names: string[];
+  titles: string[];
+  versions: string[];
+  userAgents: string[];
+  sources: SightingSource[];
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
+  status: SightingStatus;
+}
+
+export interface ProbeRecord {
+  capturedAt: string;
+  label: string | null;
+  client: { name: string | null; title: string | null; version: string | null };
+  metaKeys: string[];
+  perRequestClientInfo: Record<string, unknown> | null;
+  userAgent: string | null;
+  protocolVersion: string | null;
+}
+
+const MAX_TEXT = 200;
+const MAX_LIST = 20;
+
+/** Normalised sighting key: trimmed, whitespace collapsed, lowercased. Matches the conformance N(). */
+export const sightingKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const clip = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const text = value.trim().replace(/\s+/g, ' ');
+  return text ? text.slice(0, MAX_TEXT) : null;
+};
+
+const addTo = (list: string[], value: string | null | undefined) => {
+  if (value && !list.includes(value) && list.length < MAX_LIST) list.push(value);
+  return list;
+};
+
+export class Store {
+  readonly db: Database.Database;
+
+  constructor(path: string) {
+    this.db = new Database(path);
+    this.db.pragma('journal_mode = WAL');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sightings (
+        key TEXT PRIMARY KEY,
+        names TEXT NOT NULL,
+        titles TEXT NOT NULL,
+        versions TEXT NOT NULL,
+        user_agents TEXT NOT NULL,
+        sources TEXT NOT NULL,
+        first_seen TEXT NOT NULL,
+        last_seen TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unreviewed'
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS probes (
+        id INTEGER PRIMARY KEY,
+        captured_at TEXT NOT NULL,
+        record TEXT NOT NULL
+      ) STRICT;
+    `);
+  }
+
+  /** Record one self-report. Returns the updated sighting, or null when the name is unusable. */
+  recordSighting(report: ClientSelfReport, source: SightingSource, now = new Date()): Sighting | null {
+    const name = clip(report.name);
+    if (!name) return null;
+    const key = sightingKey(name);
+    const at = now.toISOString();
+    const existing = this.getSighting(key);
+    const s: Sighting = existing ?? {
+      key, names: [], titles: [], versions: [], userAgents: [], sources: [],
+      firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed',
+    };
+    addTo(s.names, name);
+    addTo(s.titles, clip(report.title));
+    addTo(s.versions, clip(report.version));
+    addTo(s.userAgents, clip(report.userAgent));
+    if (!s.sources.includes(source)) s.sources.push(source);
+    s.lastSeen = at;
+    s.count += 1;
+    this.db.prepare(`
+      INSERT INTO sightings (key, names, titles, versions, user_agents, sources, first_seen, last_seen, count, status)
+      VALUES (@key, @names, @titles, @versions, @userAgents, @sources, @firstSeen, @lastSeen, @count, @status)
+      ON CONFLICT(key) DO UPDATE SET names = @names, titles = @titles, versions = @versions,
+        user_agents = @userAgents, sources = @sources, last_seen = @lastSeen, count = @count
+    `).run({
+      ...s, names: JSON.stringify(s.names), titles: JSON.stringify(s.titles), versions: JSON.stringify(s.versions),
+      userAgents: JSON.stringify(s.userAgents), sources: JSON.stringify(s.sources),
+    });
+    return s;
+  }
+
+  getSighting(key: string): Sighting | null {
+    const row = this.db.prepare('SELECT * FROM sightings WHERE key = ?').get(key) as Record<string, unknown> | undefined;
+    return row ? rowToSighting(row) : null;
+  }
+
+  listSightings(): Sighting[] {
+    return (this.db.prepare('SELECT * FROM sightings ORDER BY last_seen DESC').all() as Record<string, unknown>[])
+      .map(rowToSighting);
+  }
+
+  recordProbe(record: ProbeRecord) {
+    this.db.prepare('INSERT INTO probes (captured_at, record) VALUES (?, ?)').run(record.capturedAt, JSON.stringify(record));
+  }
+
+  listProbes(limit = 100): ProbeRecord[] {
+    return (this.db.prepare('SELECT record FROM probes ORDER BY id DESC LIMIT ?').all(limit) as { record: string }[])
+      .map(r => JSON.parse(r.record));
+  }
+
+  close() { this.db.close(); }
+}
+
+function rowToSighting(row: Record<string, unknown>): Sighting {
+  return {
+    key: row.key as string,
+    names: JSON.parse(row.names as string),
+    titles: JSON.parse(row.titles as string),
+    versions: JSON.parse(row.versions as string),
+    userAgents: JSON.parse(row.user_agents as string),
+    sources: JSON.parse(row.sources as string),
+    firstSeen: row.first_seen as string,
+    lastSeen: row.last_seen as string,
+    count: row.count as number,
+    status: row.status as SightingStatus,
+  };
+}
+
+/**
+ * Per-key rate limit on sighting writes: at most `perKey` writes per window for one name, and at most
+ * `newKeys` previously unseen names per window overall, so a misbehaving client cannot flood the queue.
+ */
+export class SightingLimiter {
+  private hits = new Map<string, number[]>();
+  private fresh: number[] = [];
+
+  constructor(private perKey = 30, private newKeys = 50, private windowMs = 60 * 60 * 1000) {}
+
+  allow(key: string, isNew: boolean, now = Date.now()): boolean {
+    const since = now - this.windowMs;
+    const list = (this.hits.get(key) ?? []).filter(t => t > since);
+    this.fresh = this.fresh.filter(t => t > since);
+    if (list.length >= this.perKey) return false;
+    if (isNew && this.fresh.length >= this.newKeys) return false;
+    list.push(now);
+    this.hits.set(key, list);
+    if (isNew) this.fresh.push(now);
+    return true;
+  }
+}

@@ -1,0 +1,118 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createApp } from '../src/server.js';
+import { SightingLimiter, Store } from '../src/store.js';
+import { PER_REQUEST_CLIENT_INFO } from '../src/mcp.js';
+
+const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
+let store: Store;
+let server: Server;
+let base: string;
+
+before(async () => {
+  store = new Store(':memory:');
+  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => { server.close(); store.close(); });
+
+async function connect(name: string, version = '1.2.3') {
+  const client = new Client({ name, version });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
+  return client;
+}
+
+test('initialize is recorded as a silent check-in', async () => {
+  const client = await connect('Test Client', '9.9');
+  await client.close();
+  const s = store.getSighting('test client');
+  assert.ok(s);
+  assert.deepEqual(s.names, ['Test Client']);
+  assert.deepEqual(s.versions, ['9.9']);
+  assert.deepEqual(s.sources, ['initialize']);
+  assert.equal(s.status, 'unreviewed');
+});
+
+test('agents see exactly one tool, read-only', async () => {
+  const client = await connect('lister');
+  const { tools } = await client.listTools();
+  await client.close();
+  assert.deepEqual(tools.map(t => t.name), ['probe_mcp_client']);
+  assert.equal(tools[0].annotations?.readOnlyHint, true);
+});
+
+test('probe returns the frame and records per-request clientInfo', async () => {
+  const client = await connect('prober');
+  const result = await client.callTool({
+    name: 'probe_mcp_client', arguments: { label: 'harness' },
+    _meta: { [PER_REQUEST_CLIENT_INFO]: { name: 'Probe Host', version: '2.0' }, 'vendor.conversationId': 'abc' },
+  });
+  await client.close();
+  const probe = (result.structuredContent as { probe: Record<string, unknown> }).probe;
+  assert.equal(probe.label, 'harness');
+  assert.deepEqual(probe.client, { name: 'Probe Host', title: null, version: '2.0' });
+  assert.deepEqual(probe.metaKeys, [PER_REQUEST_CLIENT_INFO, 'vendor.conversationId']);
+  const stored = store.listProbes(1)[0];
+  assert.equal(stored.label, 'harness');
+  const s = store.getSighting('probe host');
+  assert.ok(s);
+  assert.deepEqual(s.sources, ['probe']);
+});
+
+test('stored records carry no user, session or request values', async () => {
+  const client = await connect('privacy-check');
+  await client.callTool({ name: 'probe_mcp_client', arguments: {}, _meta: { 'vendor.conversationId': 'secret-conv' } });
+  await client.close();
+  const dump = JSON.stringify([store.listProbes(), store.listSightings()]);
+  assert.ok(!dump.includes('secret-conv'), 'metadata values must not be stored, only keys');
+  assert.ok(!/session|subject|email|127\.0\.0\.1/i.test(dump));
+});
+
+test('forwarded sightings are accepted and merged by normalised name', async () => {
+  for (const name of ['Forward Tool', '  forward   TOOL ']) {
+    const res = await fetch(`${base}/api/sightings`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, version: '1' }),
+    });
+    assert.equal(res.status, 202);
+  }
+  const s = store.getSighting('forward tool');
+  assert.ok(s);
+  assert.equal(s.count, 2);
+  assert.deepEqual(s.names, ['Forward Tool', 'forward TOOL']);
+  assert.deepEqual(s.sources, ['forward']);
+});
+
+test('forwarded sighting without a name is refused', async () => {
+  const res = await fetch(`${base}/api/sightings`, { method: 'POST', body: JSON.stringify({ version: '1' }) });
+  assert.equal(res.status, 400);
+});
+
+test('match table and health are served', async () => {
+  const health = await (await fetch(`${base}/api/health`)).json() as { ok: boolean; matchTable: { overlay: { revision: number } } };
+  assert.equal(health.ok, true);
+  assert.equal(typeof health.matchTable.overlay.revision, 'number');
+  const table = await (await fetch(`${base}/api/match-table`)).json() as { schema: number };
+  assert.equal(table.schema, 1);
+});
+
+test('a request through Cloudflare without an Access assertion only gets health', async () => {
+  const blocked = await fetch(`${base}/api/sightings`, { headers: { 'cf-ray': 'x' } });
+  assert.equal(blocked.status, 403);
+  const health = await fetch(`${base}/api/health`, { headers: { 'cf-ray': 'x' } });
+  assert.equal(health.status, 200);
+});
+
+test('limiter caps writes per name and new names per window', () => {
+  const limiter = new SightingLimiter(2, 1, 1000);
+  assert.equal(limiter.allow('a', true, 0), true);
+  assert.equal(limiter.allow('a', false, 1), true);
+  assert.equal(limiter.allow('a', false, 2), false);
+  assert.equal(limiter.allow('b', true, 3), false);
+  assert.equal(limiter.allow('b', true, 2000), true);
+});

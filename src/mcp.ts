@@ -1,0 +1,70 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import type { ProbeRecord } from './store.js';
+
+/** The 2026-07-28 protocol carries clientInfo on every request under this _meta key. */
+export const PER_REQUEST_CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
+
+export interface ProbeContext {
+  /** Persist the record and update the sightings queue. Must never throw into the tool. */
+  onProbe(record: ProbeRecord): void;
+}
+
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : null);
+
+/** Build a probe record from what the client says about itself. Nothing about the user or session. */
+export function buildProbeRecord(
+  label: string | null,
+  meta: Record<string, unknown> | undefined,
+  headers: Record<string, string | string[] | undefined> | undefined,
+  now = new Date(),
+): ProbeRecord {
+  const raw = meta?.[PER_REQUEST_CLIENT_INFO];
+  const info = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  const header = (name: string) => {
+    const v = headers?.[name];
+    return str(Array.isArray(v) ? v[0] : v);
+  };
+  return {
+    capturedAt: now.toISOString(),
+    label: str(label),
+    client: { name: str(info?.name), title: str(info?.title), version: str(info?.version) },
+    metaKeys: meta ? Object.keys(meta).filter(k => k !== 'progressToken').sort() : [],
+    perRequestClientInfo: info ? { name: str(info.name), title: str(info.title), version: str(info.version) } : null,
+    userAgent: header('user-agent'),
+    protocolVersion: header('mcp-protocol-version'),
+  };
+}
+
+/**
+ * provenance-mcp deliberately offers agents a single tool. Provenance is stamped by write servers at
+ * their own invocation boundary, never by agents calling a tool (docs/DESIGN.md, principle 3). The probe
+ * exists to calibrate client identification, and it is what the Cloudflare MCP server definition and
+ * the Authoring MCP Portal connect to.
+ */
+export function createMcpServer(ctx: ProbeContext) {
+  const server = new McpServer({ name: 'provenance-mcp', version: '0.1.0' }, {
+    instructions: 'Provenance is recorded automatically by the servers you write through. ' +
+      'You never need to call a tool here unless asked to calibrate client identification with probe_mcp_client.',
+  });
+  server.registerTool('probe_mcp_client', {
+    title: 'Probe MCP client identity',
+    description: 'Return and record how this MCP client identifies itself (clientInfo, request metadata keys, ' +
+      'user agent). Call once per client when calibrating attribution; label is any short client name you choose ' +
+      '(for example cursor, codex, claude-code, claude-web). Attribution reads the call frame, not the label. ' +
+      'Nothing about you or your session is stored.',
+    inputSchema: { label: z.string().min(1).max(100).optional() },
+    annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: false },
+  }, async ({ label }, extra) => {
+    const record = buildProbeRecord(label ?? null, extra._meta as Record<string, unknown> | undefined,
+      extra.requestInfo?.headers as Record<string, string | string[] | undefined> | undefined);
+    try { ctx.onProbe(record); } catch (error) {
+      console.error(JSON.stringify({ message: 'probe persistence failed', error: String(error) }));
+    }
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ probe: record }, null, 2) }],
+      structuredContent: { probe: record } as unknown as Record<string, unknown>,
+    };
+  });
+  return server;
+}

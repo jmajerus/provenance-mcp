@@ -268,12 +268,26 @@ and match only the names that authors write.
 ## Sightings and check-ins
 
 - **Sources:**
-  - the MCP Portal checks in client names it doesn't know (it checks its own copy of the table first);
-  - forwarded stamps for unidentified clients.
-- **Stored data:** client name and version only, never user or session data.
-- **Queue entry:** normalised name, raw names seen, versions seen, first and
-  last seen, connection count. Repeat sightings merge by normalised name, and
-  intake is rate-limited.
+  - **initialize check-ins.** Every client that connects to provenance-mcp
+    sends `clientInfo` in `initialize`, and the HTTP layer records it
+    silently, with no tool call.
+  - **probes.** `probe_mcp_client` reads the per-request clientInfo
+    (`_meta["io.modelcontextprotocol/clientInfo"]`, 2026-07-28 protocol).
+  - **forwarded records** for unidentified clients, from write servers'
+    stamp paths (`POST /api/sightings`).
+
+  The Authoring MCP Portal is a managed Cloudflare MCP Portal, so it can't run
+  our code and can't check names in itself. The original plan's step 3 ("check-in
+  from the portal") becomes: include provenance-mcp in the portal, so clients
+  that connect to the portal also initialize against provenance-mcp. Whether we
+  then see each end client's `clientInfo`, or only the portal's, is unknown
+  until the first probe through the portal.
+- **Stored data:** only what a client says about itself: name, title, version,
+  user agent, and the keys (never the values) of request metadata. Never a
+  user, Access subject, session id, IP address, or request content.
+- **Queue entry:** normalised name, raw names, titles, versions and user agents
+  seen, sources, first and last seen, count. Repeat sightings merge by
+  normalised name. Intake is rate-limited per name, and on new names overall.
 - **Review,** in the central editor. Each sighting gets one of three outcomes:
   - **new system:** propose it to `generative-systems`;
   - **same as an existing system:** propose the raw name as an alt label, e.g. `cursor-vscode` → Cursor;
@@ -441,6 +455,8 @@ overlay changes. Details are in
 | 2026-11-27 | Credit templates are canonical. Local override only when absolutely necessary, explicit and logged. Parse rules stay app-local and frozen. |
 | 2026-11-27 | (a): the match table maps overlay labels ↔ models.dev ids both ways, so CC's stored picker labels need no migration. |
 | 2026-11-27 | provenance-mcp's design doc is canonical for everything shared. iasp-build's copy shrinks to its own parts. |
+| 2026-11-27 | The service runs on the LAN behind Cloudflare Access, like terminology-mcp: Node 22, TypeScript, SQLite, systemd. A Cloudflare MCP Server definition points at it, and it joins the Authoring MCP Portal. |
+| 2026-11-27 | Agents get one tool, `probe_mcp_client`, moved from CC, for calibrating client identification. Stamping is never an agent tool call. |
 
 ## Open questions
 
@@ -469,8 +485,8 @@ overlay changes. Details are in
    (Q116793893) and Copilot for Microsoft 365. Our `copilot` system is GitHub
    Copilot. Should either be added to the scheme? That's John's call, via
    terminology-mcp.
-4. **Where the match table is served** for runtime consumers such as CC:
-   an HTTP endpoint on provenance-mcp, or published as a package artifact. CC
-   also needs an offline copy either way.
-5. **Implementation stack** for the provenance-mcp service: storage for the
-   queue and overlay, hosting (Cloudflare Worker vs LAN), and the auth model for the editor.
+4. **Match table for runtime consumers:** partly answered. The service now
+   serves `GET /api/match-table`, re-read whenever the file changes. Whether CC
+   reads it live with a vendored fallback, or only vendors it, is decided in step 4.
+5. **The central editor's UI and auth.** Hosting and storage are settled: LAN
+   behind Access, with SQLite. The editor itself isn't built.
