@@ -297,10 +297,26 @@ and match only the names that authors write.
   `Claude-User`.
 - **Each call:** user agent `Claude-User`, `_meta` keys `com.anthropic/session`
   and `claudecode/toolUseId`, no per-request clientInfo.
-- **Access token:** an app token with an `oauth` claim, whose contents are
-  being measured.
+- **Access token:** an app token whose `oauth` claim holds `client_id`, an
+  opaque id assigned per dynamic registration, and `client_redirect_uri`, here
+  `https://claude.ai/api/mcp/auth_callback`. Access signs it, so the redirect
+  URI's host is an infrastructure-attested product identifier. It is stable
+  across re-registrations, unlike `client_id`.
 
 So direct connections identify Claude web fully, and only the portal hides it.
+
+**Measured 2026-11-28, portal in on-behalf mode:** the token names the user,
+but its `oauth` claim describes the portal's own registration with the
+upstream server. The redirect URI is
+`https://dash.cloudflare.com/<account>/…/mcp-server/oauth-callback/provenance`,
+which is per server definition, not per portal. The user agent is still
+`Cloudflare-MCP-Portal`, and `_meta` is dropped.
+
+On-behalf mode carries the user, never the client. Two portals sharing a
+server definition would share its registration too. Access request logs
+record logins (time, IP, app), not calls, and the Gateway/MCP analytics
+datasets have no user agent or client fields. So the managed portal cannot
+carry client identity by any means we control.
 
 ## Attribution behind the managed portal
 
@@ -530,6 +546,9 @@ overlay changes. Details are in
    portal per client kind, whose server definitions carry a client tag in the
    upstream URL (for example `/mcp?via=claude-web`). That tag is set by
    infrastructure, so it's more trustworthy than anything a client declares.
-   It costs one portal per client kind, though, and it's untested: does a
-   server definition's path or query reach the upstream server? The other
-   option is to accept unnamed attribution for portal traffic.
+   It costs one portal per client kind, plus a separate server definition per
+   portal (registrations are per server definition), and it's untested whether
+   a server definition's path or query reaches the upstream server. The
+   alternatives are direct connections for write servers, or provenance-mcp as
+   a self-hosted aggregating portal. Unnamed attribution was rejected (John,
+   2026-11-28).
