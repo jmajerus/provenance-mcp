@@ -115,6 +115,28 @@
       "note": "From Cline's source (apps/vscode/src/services/mcp/McpHub.ts): exactly 'Cline' with the extension's real version. Not yet observed live. Copilot CLI (copilot-cli) has no rule yet: probe its first connection; it must not fall under copilot's Visual Studio Code fingerprint. Kimi Code CLI is not the kimi system."
     },
     {
+      "system": "continue",
+      "nameEquals": [
+        "continue-client",
+        "continue-cli-client"
+      ],
+      "note": "From Continue's source (IDE: core/context/mcp/MCPConnection.ts; CLI: extensions/cli/src/services/MCPService.ts), not yet observed live. Version is hard-coded 1.0.0."
+    },
+    {
+      "system": "openclaw",
+      "nameEquals": [
+        "openclaw-node-host"
+      ],
+      "note": "From OpenClaw's source (src/node-host/mcp.ts), with the real version; not yet observed live. Other OpenClaw paths (acp, codex app-server, cua) build their own clients and are unmapped."
+    },
+    {
+      "system": "hermes-agent",
+      "nameEquals": [
+        "hermes-agent"
+      ],
+      "note": "From Hermes Agent's source (tools/mcp_tool_transport.py), with the real version; not yet observed live. 'Hermes' alone is Nous's model family: never map it here."
+    },
+    {
       "system": "claude",
       "userAgentEquals": [
         "Claude-User"

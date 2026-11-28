@@ -310,6 +310,11 @@ POST /api/stamp
   contributor `generative assistance` (with `kind: generative`), but only when
   no generative contributor is on record. The client name is queued as a
   sighting.
+- **Identify only:** `POST /api/identify {frame}` returns `{client}` for calls
+  that write nothing, such as CC's agent reviews. It writes no stamp row,
+  though an unidentified client name still becomes a sighting.
+- **`changed: false`** means the returned provenance is exactly the one
+  sent, or `{}` when none was sent, so an app can skip storing it.
 - **The service is pure for the document.** The app stores the returned
   provenance in its own document. The service keeps an audit row per call
   (`GET /api/stamps`): app, tool, client identity, outcome. Never the

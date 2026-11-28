@@ -184,3 +184,34 @@ test('vocabulary v717: Cline by client name; Copilot CLI and Kimi by written nam
   assert.equal(resolve(table, 'Kimi').system.slug, 'kimi');
   assert.equal(identify(table, { clientInfo: { name: 'kimi-code' } }).system, null, 'Kimi Code CLI is not kimi');
 });
+
+test('changed: false returns the provenance exactly as sent', () => {
+  const prov = { collaboration: 'ai', contributors: ['Cursor'], reviewedBy: 'Jane' };
+  const r = stamp(table, { frame: { clientInfo: { name: 'cursor-vscode' } }, provenance: prov, creditWorthy: true });
+  assert.equal(r.changed, false);
+  assert.equal(r.provenance, prov, 'the same object, untouched');
+  const none = stamp(table, { frame: {}, provenance: null, creditWorthy: false });
+  assert.deepEqual([none.changed, none.provenance], [false, {}]);
+});
+
+test('POST /api/identify names the client without a stamp row; unknown names still become sightings', async () => {
+  const before = store.listStamps(1000).length;
+  const res = await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { name: 'claude-code' } } }) });
+  const body = await res.json() as { client: { system: string; via: string } };
+  assert.deepEqual([res.status, body.client.system, body.client.via], [200, 'claude', 'redirectUri']);
+  await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ frame: { clientInfo: { name: 'Reviewer Bot' } } }) });
+  assert.equal(store.listStamps(1000).length, before, 'no stamp rows');
+  assert.ok(store.getSighting('reviewer bot'));
+});
+
+test('vocabulary v726: Continue, OpenClaw and Hermes Agent client names (from source)', async () => {
+  const { resolve } = await import('../src/rules/resolve.js');
+  for (const [name, slug] of [['continue-client', 'continue'], ['continue-cli-client', 'continue'],
+    ['openclaw-node-host', 'openclaw'], ['hermes-agent', 'hermes-agent']]) {
+    assert.equal(identify(table, { clientInfo: { name } }).system, slug, name);
+  }
+  assert.equal(resolve(table, 'Continue.dev').system.slug, 'continue');
+  assert.equal(resolve(table, 'Hermes').system.slug, null, 'Hermes alone is a model family, not the agent');
+});

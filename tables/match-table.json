@@ -3,7 +3,7 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 717,
+   "version": 726,
    "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
   },
   "modelsDev": {
@@ -29,6 +29,12 @@
   {
    "slug": "cline",
    "label": "Cline",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "continue",
+   "label": "Continue",
    "altLabels": [],
    "status": "active"
   },
@@ -75,8 +81,20 @@
    "status": "active"
   },
   {
+   "slug": "nous-research",
+   "label": "Nous Research",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
    "slug": "openai",
    "label": "OpenAI",
+   "altLabels": [],
+   "status": "active"
+  },
+  {
+   "slug": "openclaw",
+   "label": "OpenClaw",
    "altLabels": [],
    "status": "active"
   },
@@ -184,6 +202,28 @@
     {
      "uri": "http://www.wikidata.org/entity/Q138940795",
      "match": "exactMatch"
+    }
+   ],
+   "sets": [
+    "agent-harnesses"
+   ]
+  },
+  {
+   "slug": "continue",
+   "label": "Continue",
+   "altLabels": [
+    "Continue.dev"
+   ],
+   "status": "active",
+   "provider": "continue",
+   "links": [
+    {
+     "uri": "https://continue.dev",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/continuedev/continue",
+     "match": "seeAlso"
     }
    ],
    "sets": [
@@ -318,6 +358,31 @@
    ]
   },
   {
+   "slug": "hermes-agent",
+   "label": "Hermes Agent",
+   "altLabels": [],
+   "status": "active",
+   "provider": "nous-research",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q141135122",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://hermes-agent.nousresearch.com",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/NousResearch/hermes-agent",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
+   ]
+  },
+  {
    "slug": "kilo-code",
    "label": "Kilo Code",
    "altLabels": [],
@@ -343,6 +408,10 @@
     {
      "uri": "https://www.kimi.com/",
      "match": "homepage"
+    },
+    {
+     "uri": "http://www.wikidata.org/entity/Q131993396",
+     "match": "exactMatch"
     }
    ],
    "sets": [
@@ -369,6 +438,31 @@
    "links": [],
    "sets": [
     "agent-harnesses"
+   ]
+  },
+  {
+   "slug": "openclaw",
+   "label": "OpenClaw",
+   "altLabels": [],
+   "status": "active",
+   "provider": "openclaw",
+   "links": [
+    {
+     "uri": "http://www.wikidata.org/entity/Q137916205",
+     "match": "exactMatch"
+    },
+    {
+     "uri": "https://openclaw.ai",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/openclaw/openclaw",
+     "match": "seeAlso"
+    }
+   ],
+   "sets": [
+    "agent-harnesses",
+    "chat-assistants"
    ]
   },
   {
@@ -51633,6 +51727,25 @@
    "system": "cline",
    "nameEquals": [
     "Cline"
+   ]
+  },
+  {
+   "system": "continue",
+   "nameEquals": [
+    "continue-client",
+    "continue-cli-client"
+   ]
+  },
+  {
+   "system": "openclaw",
+   "nameEquals": [
+    "openclaw-node-host"
+   ]
+  },
+  {
+   "system": "hermes-agent",
+   "nameEquals": [
+    "hermes-agent"
    ]
   },
   {

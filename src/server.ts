@@ -12,6 +12,7 @@ import type { Follower } from './follow.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { stamp } from './rules/stamp.js';
+import { identify } from './rules/identify.js';
 import type { Frame } from './rules/identify.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
@@ -303,6 +304,24 @@ export function createApp(options: AppOptions) {
     return send(res, ok ? 200 : 422, { sighting: linked, terminology: reply });
   }
 
+  /**
+   * Identify the client only, for calls that write nothing (e.g. CC's agent reviews). No stamp row; an
+   * unidentified client name still feeds the sightings queue.
+   */
+  async function handleIdentify(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
+    const frame = sanitizeFrame(body.frame);
+    const client = identify(table.current().table, frame, store.reviewedNames());
+    if (!client.system && frame.clientInfo?.name) {
+      try {
+        sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
+          userAgent: frame.userAgent ?? null }, 'stamp');
+      } catch (error) { console.error(JSON.stringify({ message: 'sighting failed', error: String(error) })); }
+    }
+    return send(res, 200, { client });
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -347,6 +366,7 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: store.listProbes() });
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
+    if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
       return send(res, 200, { stamps: store.listStamps(100, url.searchParams.get('app') ?? undefined) });
     }
