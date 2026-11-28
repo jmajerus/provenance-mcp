@@ -18,6 +18,11 @@ applications don't stamp.
 | Route | Purpose |
 |---|---|
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
+| `GET /admin` | The admin page: model overlay editor, sightings review, stamps, probes, follow status, credit templates (read-only). |
+| `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded once from data/overlay.json). Edits take effect at once in the served table. |
+| `GET /api/overlay/export` | The overlay as an overlay.json file, for committing back to the repo. |
+| `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
+| `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
 | `GET /api/match-table` | The current match table (schema 1). |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
@@ -91,6 +96,26 @@ What a decision does:
   or adds systems there by hand. Use the slug that Concept Clusters will use
   as the client id; slugs are frozen once published.
 
+## Admin page
+
+Open `/admin` on the LAN (`http://provenance-mcp.localdomain:8000/admin`), or
+through the server's Access hostname.
+
+- **Models** edits the model overlay. A picker label maps to a models.dev
+  id; search by id or name. A model models.dev doesn't list yet is a flagged
+  local exception. Changes take effect at once.
+- **Sightings** reviews client names and proposes new systems.
+- **Stamps** and **Probes** show the audit rows and the calibration records.
+- **Status** shows how far the service has followed `generative-systems`,
+  with "follow now" and "accept held change", plus the systems and the
+  credit templates.
+
+The overlay is seeded once from data/overlay.json on first start. After
+that, the service owns it: edit it on the page, and use *Export* to commit a
+copy back to the repo. Consumers that vendor the table, such as iasp-build,
+take it from `GET /api/match-table`. Writes from a browser must come from the
+same origin.
+
 LAN peers are admitted directly. Requests that come through Cloudflare need an
 Access assertion, using the same guard as terminology-mcp.
 
@@ -109,7 +134,8 @@ Environment variables:
 - `PROVENANCE_DB`, the SQLite path;
 - `PROVENANCE_MATCH_TABLE`, the committed base table;
 - `PROVENANCE_RUNTIME_TABLE`, the served table with live systems, which defaults to `match-table.runtime.json` beside the database;
-- `PROVENANCE_FOLLOW=off`, which disables following and serves the committed table;
+- `PROVENANCE_FOLLOW=off`, which disables following (the overlay from the database still applies);
+- `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;
 - `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.

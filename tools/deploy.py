@@ -178,7 +178,7 @@ def deploy(client, values, target, source):
     with tempfile.TemporaryDirectory(prefix='provenance-deploy-') as temporary:
         archive = Path(temporary) / 'application.tar.gz'
         subprocess.run(['git', 'archive', '--format=tar.gz', f'--output={archive}', sha,
-                        'src', 'tables', 'package.json', 'package-lock.json', 'tsconfig.json'], cwd=ROOT, check=True)
+                        'src', 'tables', 'data', 'package.json', 'package-lock.json', 'tsconfig.json'], cwd=ROOT, check=True)
         unit = subprocess.check_output(['git', 'show', sha + ':deploy/provenance-mcp.service'], cwd=ROOT)
         with client.open_sftp() as sftp:
             sftp.put(str(archive), remote + '.tar.gz')

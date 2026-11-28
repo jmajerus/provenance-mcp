@@ -93,10 +93,17 @@ export class Follower {
   rebuildTable() {
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
     const snapshot = this.opts.store.getValue<Snapshot>('follow.snapshot');
-    const table: MatchTable = snapshot
+    let table: MatchTable = snapshot
       ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
           sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
       : base;
+    // The model overlay is owned by the admin page once seeded: it replaces the committed table's overlay.
+    if (this.opts.store.overlaySeeded()) {
+      table = { ...table,
+        overlay: this.opts.store.listOverlay().map(e => ({ label: e.label, model: e.model,
+          ...(e.local ? { local: true } : {}), ...(e.systems.length ? { systems: e.systems } : {}) })),
+        sources: { ...table.sources, overlay: { revision: this.opts.store.overlayRevision(), source: 'service' } } };
+    }
     const text = JSON.stringify(table, null, 1) + '\n';
     if (existsSync(this.opts.runtimeTablePath) && readFileSync(this.opts.runtimeTablePath, 'utf8') === text) return false;
     const tmp = `${this.opts.runtimeTablePath}.next`;
@@ -178,8 +185,10 @@ export class Follower {
     }
   }
 
-  start() {
+  /** Rebuild the table and, unless following is off, start ticking. */
+  start(follow = true) {
     this.rebuildTable();
+    if (!follow) return;
     void this.tick();
     this.timer = setInterval(() => void this.tick(), this.opts.intervalMs ?? 5 * 60 * 1000);
     this.timer.unref();

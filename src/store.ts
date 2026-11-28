@@ -77,6 +77,18 @@ export interface ProbeRecord {
   access?: { claimNames: string[]; claims: Record<string, unknown> } | null;
 }
 
+/** One model-overlay entry: a picker label mapped to a models.dev id, or a flagged local exception. */
+export interface OverlayEntry {
+  id: number;
+  label: string;
+  model: string | null;
+  local: boolean;
+  systems: string[];
+  note: string | null;
+  updatedAt: string;
+}
+export type OverlayInput = Omit<OverlayEntry, 'id' | 'updatedAt'>;
+
 /** Audit record of one stamp call. Describes the client and the outcome, never the user or the document. */
 export interface StampRecord {
   capturedAt: string;
@@ -132,6 +144,17 @@ export class Store {
         captured_at TEXT NOT NULL,
         app TEXT NOT NULL,
         record TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS overlay (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL,
+        label_key TEXT NOT NULL UNIQUE,
+        model TEXT,
+        local INTEGER NOT NULL DEFAULT 0,
+        systems TEXT NOT NULL DEFAULT '[]',
+        note TEXT,
+        position INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS kv (
         key TEXT PRIMARY KEY,
@@ -235,6 +258,61 @@ export class Store {
   listProbes(limit = 100): ProbeRecord[] {
     return (this.db.prepare('SELECT record FROM probes ORDER BY id DESC LIMIT ?').all(limit) as { record: string }[])
       .map(r => JSON.parse(r.record));
+  }
+
+  /** The overlay is seeded once from the repo's data/overlay.json; afterwards the admin page owns it. */
+  overlaySeeded() { return this.getValue<boolean>('overlay.seeded') === true; }
+
+  seedOverlay(entries: OverlayInput[], revision: number) {
+    const insert = this.db.prepare(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const at = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db.exec('DELETE FROM overlay');
+      entries.forEach((e, i) => insert.run(e.label, sightingKey(e.label), e.model ?? null, e.local ? 1 : 0,
+        JSON.stringify(e.systems ?? []), e.note ?? null, i, at));
+      this.setValue('overlay.revision', revision);
+      this.setValue('overlay.seeded', true);
+    })();
+  }
+
+  overlayRevision() { return this.getValue<number>('overlay.revision') ?? 0; }
+
+  listOverlay(): OverlayEntry[] {
+    return (this.db.prepare('SELECT * FROM overlay ORDER BY position, id').all() as Record<string, unknown>[]).map(r => ({
+      id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === 1,
+      systems: JSON.parse(r.systems as string), note: (r.note as string | null) ?? null, updatedAt: r.updated_at as string,
+    }));
+  }
+
+  getOverlay(id: number) { return this.listOverlay().find(e => e.id === id) ?? null; }
+
+  /** Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. */
+  saveOverlay(input: OverlayInput, id?: number): OverlayEntry {
+    const at = new Date().toISOString();
+    const key = sightingKey(input.label);
+    const clash = this.db.prepare('SELECT id FROM overlay WHERE label_key = ?').get(key) as { id: number } | undefined;
+    if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
+    const args = [input.label, key, input.model, input.local ? 1 : 0, JSON.stringify(input.systems), input.note, at] as const;
+    let rowId = id;
+    this.db.transaction(() => {
+      if (id === undefined) {
+        const position = ((this.db.prepare('SELECT MAX(position) AS p FROM overlay').get() as { p: number | null }).p ?? -1) + 1;
+        rowId = Number(this.db.prepare(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, position)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...args, position).lastInsertRowid);
+      } else {
+        this.db.prepare(`UPDATE overlay SET label = ?, label_key = ?, model = ?, local = ?, systems = ?, note = ?, updated_at = ?
+          WHERE id = ?`).run(...args, id);
+      }
+      this.setValue('overlay.revision', this.overlayRevision() + 1);
+    })();
+    return this.getOverlay(rowId!)!;
+  }
+
+  deleteOverlay(id: number) {
+    const changes = this.db.prepare('DELETE FROM overlay WHERE id = ?').run(id).changes;
+    if (changes) this.setValue('overlay.revision', this.overlayRevision() + 1);
+    return changes > 0;
   }
 
   getValue<T>(key: string): T | null {

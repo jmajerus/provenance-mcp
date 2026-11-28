@@ -1,0 +1,305 @@
+/**
+ * provenance-mcp admin page: the central editor for the model overlay, sightings review, and read-only views
+ * of stamps, probes, follow status and credit templates. Plain HTML/JS against this service's JSON API; all
+ * text is inserted with textContent.
+ */
+export const ADMIN_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>provenance-mcp admin</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6b6b70; --line: #d9d9de; --bg: #fff; --soft: #f5f5f7;
+    --accent: #2457c5; --warn: #a15c00; --bad: #b3261e; --ok: #1e7b34; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ececf0; --muted: #a0a0a8; --line: #3a3a40; --bg: #18181b;
+    --soft: #222227; --accent: #7aa2ff; --warn: #e0a040; --bad: #ff7a70; --ok: #6fcf86; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--fg); background: var(--bg); }
+  header { padding: 14px 20px 0; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; }
+  h1 small { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 8px; }
+  nav { display: flex; gap: 4px; }
+  nav button { border: 0; background: none; padding: 8px 12px; font: inherit; color: var(--muted); cursor: pointer;
+    border-bottom: 2px solid transparent; }
+  nav button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+  main { padding: 16px 20px 40px; }
+  section[hidden] { display: none; }
+  h2 { font-size: 15px; margin: 18px 0 8px; }
+  p.help { color: var(--muted); margin: 4px 0 12px; max-width: 70ch; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--soft); font-size: 12px; }
+  .pill.local { color: var(--warn); } .pill.unreviewed { color: var(--warn); } .pill.known, .pill.altLabel { color: var(--ok); }
+  .pill.ignored, .pill.infrastructure { color: var(--muted); } .pill.newSystem { color: var(--accent); }
+  form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 12px; background: var(--soft); border-radius: 8px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  input, select, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; }
+  input[type=checkbox] { width: auto; }
+  button.act { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg);
+    color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  .bar { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  #toast { position: fixed; bottom: 16px; right: 16px; padding: 10px 14px; border-radius: 8px; background: var(--fg);
+    color: var(--bg); opacity: 0; transition: opacity .2s; max-width: 50ch; }
+  #toast.show { opacity: 1; } #toast.bad { background: var(--bad); color: #fff; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>provenance-mcp <small id="sources"></small></h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="models" aria-selected="true">Models</button>
+    <button role="tab" data-tab="sightings">Sightings</button>
+    <button role="tab" data-tab="stamps">Stamps</button>
+    <button role="tab" data-tab="probes">Probes</button>
+    <button role="tab" data-tab="status">Status</button>
+  </nav>
+</header>
+<main>
+<section id="models">
+  <p class="help">The model overlay: picker labels mapped to models.dev ids, or flagged local exceptions for models
+  models.dev doesn't list yet. Edits take effect at once in the served match table. <span id="overlay-rev" class="muted"></span>
+  <a href="/api/overlay/export">Export overlay.json</a></p>
+  <form class="row" id="overlay-form">
+    <input type="hidden" name="id">
+    <label>Picker label <input name="label" required maxlength="100" size="22"></label>
+    <label>models.dev id <input name="model" list="model-options" size="34" placeholder="provider/id" autocomplete="off"></label>
+    <datalist id="model-options"></datalist>
+    <label><span>Local exception</span><input type="checkbox" name="local"></label>
+    <label>Systems (pickers only) <input name="systems" list="system-options" size="22" placeholder="comma-separated slugs"></label>
+    <datalist id="system-options"></datalist>
+    <label>Note <input name="note" maxlength="500" size="30"></label>
+    <button class="act primary" type="submit" id="overlay-save">Add</button>
+    <button class="act" type="button" id="overlay-cancel" hidden>Cancel</button>
+  </form>
+  <table><thead><tr><th>Label</th><th>Model</th><th>Systems</th><th>Note</th><th></th></tr></thead><tbody id="overlay-rows"></tbody></table>
+</section>
+
+<section id="sightings" hidden>
+  <p class="help">Client names seen at connect, in probes and in unidentified stamps. Review unknown ones:
+  another name for an existing system (altLabel), a new system to propose, or ignore.</p>
+  <div class="bar"><label>Status <select id="sighting-filter">
+    <option value="">all</option><option>unreviewed</option><option>known</option><option>infrastructure</option>
+    <option>newSystem</option><option>altLabel</option><option>ignored</option></select></label>
+    <button class="act" id="sighting-reclassify">Reclassify</button></div>
+  <table><thead><tr><th>Name</th><th>Versions / agents</th><th>Seen</th><th>Status</th><th>Review</th></tr></thead><tbody id="sighting-rows"></tbody></table>
+</section>
+
+<section id="stamps" hidden>
+  <p class="help">Audit rows from write servers' /api/stamp calls: which client, which tool, and the outcome. Never the user or the document.</p>
+  <div class="bar"><label>App <input id="stamp-app" size="18" placeholder="all"></label>
+    <label>Rows <select id="stamp-limit"><option>50</option><option selected>100</option><option>500</option></select></label>
+    <button class="act" id="stamp-refresh">Refresh</button></div>
+  <table><thead><tr><th>When</th><th>App / tool</th><th>Client</th><th>Model</th><th>Credit</th></tr></thead><tbody id="stamp-rows"></tbody></table>
+</section>
+
+<section id="probes" hidden>
+  <p class="help">probe_mcp_client calibration records: how each client identifies itself. Connect a new client directly
+  (not through the portal) and ask it to call the probe with a label.</p>
+  <table><thead><tr><th>When</th><th>Label</th><th>clientInfo</th><th>User agent</th><th>Meta keys</th><th>Access OAuth</th></tr></thead><tbody id="probe-rows"></tbody></table>
+</section>
+
+<section id="status" hidden>
+  <h2>Following generative-systems</h2>
+  <dl id="follow"></dl>
+  <div class="bar"><button class="act" id="follow-tick">Follow now</button>
+    <button class="act danger" id="follow-resolve" hidden>Accept held change</button></div>
+  <h2>Systems</h2>
+  <table><thead><tr><th>Slug</th><th>Label</th><th>Provider</th><th>Collections</th><th>Status</th></tr></thead><tbody id="system-rows"></tbody></table>
+  <h2>Credit templates <span class="muted">(read-only; change data/credit.json and deploy)</span></h2>
+  <dl id="templates"></dl>
+</section>
+</main>
+<div id="toast" role="status"></div>
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null) n.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid !== null && kid !== undefined) n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return n;
+};
+const toast = (msg, bad) => { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, bad ? 6000 : 2500); };
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+  return body;
+}
+const when = iso => iso ? new Date(iso).toLocaleString() : '';
+const pill = (text, cls) => el('span', { class: 'pill ' + (cls || text), text });
+let systems = [];
+
+// Tabs
+const loaders = {};
+for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => {
+  for (const o of document.querySelectorAll('nav button')) o.setAttribute('aria-selected', String(o === b));
+  for (const s of document.querySelectorAll('main section')) s.hidden = s.id !== b.dataset.tab;
+  loaders[b.dataset.tab]?.();
+});
+
+async function loadSystems() {
+  const r = await api('/api/systems');
+  systems = r.systems;
+  const s = r.sources || {};
+  $('#sources').textContent = 'generative-systems v' + (s.generativeSystems?.version ?? '?') + ' · models.dev ' +
+    (s.modelsDev?.snapshot ?? '?') + ' · overlay r' + (s.overlay?.revision ?? '?');
+  $('#system-options').replaceChildren(...systems.map(x => el('option', { value: x.slug, text: x.label })));
+  return r;
+}
+
+// Models
+const form = $('#overlay-form');
+function resetForm() { form.reset(); form.id.value = ''; $('#overlay-save').textContent = 'Add'; $('#overlay-cancel').hidden = true; }
+$('#overlay-cancel').addEventListener('click', resetForm);
+let searchTimer;
+form.model.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const q = form.model.value.trim();
+  if (q.length < 2) return;
+  searchTimer = setTimeout(async () => {
+    const r = await api('/api/models?q=' + encodeURIComponent(q));
+    $('#model-options').replaceChildren(...r.models.map(m => el('option', { value: m.id, text: m.name + (m.maker ? '' : ' (reseller)') })));
+  }, 200);
+});
+form.local.addEventListener('change', () => { form.model.disabled = form.local.checked; if (form.local.checked) form.model.value = ''; });
+form.addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = { label: form.label.value, model: form.local.checked ? null : form.model.value || null, local: form.local.checked,
+    systems: form.systems.value.split(',').map(x => x.trim()).filter(Boolean), note: form.note.value || null };
+  try {
+    const id = form.id.value;
+    await api(id ? '/api/overlay/' + id : '/api/overlay', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    toast(id ? 'Saved' : 'Added'); resetForm(); loadModels(); loadSystems();
+  } catch (err) { toast(err.message, true); }
+});
+async function loadModels() {
+  const r = await api('/api/overlay');
+  $('#overlay-rev').textContent = 'Revision ' + r.revision + ', ' + r.entries.length + ' entries.';
+  $('#overlay-rows').replaceChildren(...r.entries.map(e => el('tr', {},
+    el('td', { text: e.label }),
+    el('td', {}, e.local ? pill('local exception', 'local') : el('span', { class: 'mono', text: e.model })),
+    el('td', { class: 'mono', text: e.systems.join(', ') || '—' }),
+    el('td', { class: 'muted', text: e.note || '' }),
+    el('td', {},
+      el('button', { class: 'act', text: 'Edit', onclick: () => {
+        form.id.value = e.id; form.label.value = e.label; form.model.value = e.model || ''; form.local.checked = e.local;
+        form.model.disabled = e.local; form.systems.value = e.systems.join(', '); form.note.value = e.note || '';
+        $('#overlay-save').textContent = 'Save'; $('#overlay-cancel').hidden = false; form.label.focus();
+      } }), ' ',
+      el('button', { class: 'act danger', text: 'Delete', onclick: async () => {
+        if (!confirm('Delete "' + e.label + '"?')) return;
+        try { await api('/api/overlay/' + e.id, { method: 'DELETE' }); toast('Deleted'); loadModels(); loadSystems(); }
+        catch (err) { toast(err.message, true); }
+      } })))));
+}
+loaders.models = loadModels;
+
+// Sightings
+$('#sighting-filter').addEventListener('change', () => loadSightings());
+$('#sighting-reclassify').addEventListener('click', async () => {
+  const r = await api('/api/sightings/reclassify', { method: 'POST', body: '{}' }); toast(r.changed + ' reclassified'); loadSightings();
+});
+function reviewControls(s) {
+  const status = el('select', {}, ...['unreviewed', 'altLabel', 'newSystem', 'ignored'].map(v => el('option', { value: v, text: v })));
+  status.value = ['unreviewed', 'altLabel', 'newSystem', 'ignored'].includes(s.status) ? s.status : 'unreviewed';
+  const system = el('select', {}, el('option', { value: '', text: '— system —' }), ...systems.map(x => el('option', { value: x.slug, text: x.label })));
+  system.value = s.system || '';
+  const note = el('input', { size: 16, placeholder: 'note', value: s.note || '' });
+  const save = el('button', { class: 'act', text: 'Save', onclick: async () => {
+    const body = { status: status.value, note: note.value || null, ...(status.value === 'altLabel' ? { system: system.value } : {}) };
+    try { await api('/api/sightings/' + encodeURIComponent(s.key) + '/review', { method: 'POST', body: JSON.stringify(body) });
+      toast('Reviewed'); loadSightings(); } catch (err) { toast(err.message, true); }
+  } });
+  const box = el('div', { class: 'bar' }, status, system, note, save);
+  if (s.status === 'newSystem') {
+    const label = el('input', { size: 14, placeholder: 'label' }); const provider = el('input', { size: 10, placeholder: 'provider slug' });
+    const slug = el('input', { size: 12, placeholder: 'slug (client id)' });
+    box.append(label, provider, slug, el('button', { class: 'act primary', text: 'Propose', onclick: async () => {
+      try { const r = await api('/api/sightings/' + encodeURIComponent(s.key) + '/propose', { method: 'POST',
+        body: JSON.stringify({ label: label.value, provider: provider.value, slug: slug.value || undefined }) });
+        toast('Proposed as ' + (r.sighting?.proposal?.term?.slug || '?')); loadSightings(); loadSystems(); } catch (err) { toast(err.message, true); }
+    } }));
+  }
+  if (s.proposal) box.append(el('span', { class: 'muted', text: s.proposal.ok ? 'proposed: ' + (s.proposal.term?.slug || '') : 'refused: ' + (s.proposal.error || s.proposal.status) }));
+  return box;
+}
+async function loadSightings() {
+  const f = $('#sighting-filter').value;
+  const r = await api('/api/sightings' + (f ? '?status=' + f : ''));
+  $('#sighting-rows').replaceChildren(...r.sightings.map(s => el('tr', {},
+    el('td', {}, el('div', { class: 'mono', text: s.names.join(', ') }), s.titles.length ? el('div', { class: 'muted', text: s.titles.join(', ') }) : null),
+    el('td', { class: 'mono' }, el('div', { text: s.versions.slice(-3).join(', ') }), el('div', { class: 'muted', text: s.userAgents.slice(-2).join(', ') })),
+    el('td', {}, el('div', { text: s.count + '× · ' + s.sources.join(', ') }), el('div', { class: 'muted', text: when(s.lastSeen) })),
+    el('td', {}, pill(s.status), s.system ? el('div', { class: 'mono', text: s.system }) : null, s.note && s.automatic ? el('div', { class: 'muted', text: s.note }) : null),
+    el('td', {}, reviewControls(s)))));
+}
+loaders.sightings = loadSightings;
+
+// Stamps
+$('#stamp-refresh').addEventListener('click', () => loadStamps());
+async function loadStamps() {
+  const app = $('#stamp-app').value.trim();
+  const r = await api('/api/stamps?limit=' + $('#stamp-limit').value + (app ? '&app=' + encodeURIComponent(app) : ''));
+  $('#stamp-rows').replaceChildren(...r.stamps.map(s => el('tr', {},
+    el('td', { text: when(s.capturedAt) }),
+    el('td', {}, el('div', { text: s.app }), el('div', { class: 'mono muted', text: s.tool || '' })),
+    el('td', {}, s.client.unidentified ? pill('unidentified', 'unreviewed') : el('span', { class: 'mono', text: s.client.system }),
+      el('div', { class: 'muted', text: [s.client.via, s.client.clientName].filter(Boolean).join(' · ') })),
+    el('td', { class: 'mono', text: [s.client.model, s.client.reasoning].filter(Boolean).join(' · ') }),
+    el('td', {}, s.creditWorthy ? (s.changed ? pill('credited', 'known') : pill('no change', 'ignored')) : pill('not credit-worthy', 'ignored'),
+      s.collaboration ? el('div', { class: 'muted', text: s.collaboration }) : null))));
+}
+loaders.stamps = loadStamps;
+
+// Probes
+async function loadProbes() {
+  const r = await api('/api/probes');
+  $('#probe-rows').replaceChildren(...r.probes.map(p => {
+    const oauth = p.access?.claims?.oauth?.fields;
+    return el('tr', {},
+      el('td', { text: when(p.capturedAt) }), el('td', { text: p.label || '' }),
+      el('td', { class: 'mono', text: [p.client.name, p.client.title, p.client.version].filter(Boolean).join(' · ') || '—' }),
+      el('td', { class: 'mono', text: p.userAgent || '' }), el('td', { class: 'mono', text: p.metaKeys.join(', ') }),
+      el('td', { class: 'mono', text: oauth ? (oauth.client_redirect_uri || oauth.client_id || '') : '—' }));
+  }));
+}
+loaders.probes = loadProbes;
+
+// Status
+$('#follow-tick').addEventListener('click', async () => { try { await api('/api/follow/tick', { method: 'POST', body: '{}' }); toast('Followed'); loadStatus(); } catch (err) { toast(err.message, true); } });
+$('#follow-resolve').addEventListener('click', async () => {
+  if (!confirm('Accept the held change and take the scheme as it is now?')) return;
+  try { await api('/api/follow/resolve', { method: 'POST', body: '{}' }); toast('Hold cleared'); loadStatus(); } catch (err) { toast(err.message, true); }
+});
+async function loadStatus() {
+  const [f, sys, tpl] = await Promise.all([api('/api/follow').catch(e => ({ lastError: e.message })), loadSystems(), api('/api/credit-templates')]);
+  const rows = [['Cursor', (f.through ?? '—') + (f.log ? ' (log ' + f.log.slice(0, 8) + '…)' : '')], ['Last tick', when(f.lastTick) || '—'],
+    ['Last error', f.lastError || 'none'], ['Hold', f.blocked ? f.blocked.code + ' at ' + f.blocked.at + ': ' + f.blocked.reason : 'none']];
+  $('#follow').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+  $('#follow-resolve').hidden = !f.blocked;
+  $('#system-rows').replaceChildren(...sys.systems.map(x => el('tr', {}, el('td', { class: 'mono', text: x.slug }), el('td', { text: x.label }),
+    el('td', { class: 'mono', text: x.provider || '' }), el('td', { text: (x.sets || []).join(', ') }), el('td', {}, pill(x.status, x.status === 'active' ? 'known' : 'unreviewed')))));
+  $('#templates').replaceChildren(...Object.entries(tpl.templates).flatMap(([k, v]) => [el('dt', { class: 'mono', text: k + (k === tpl.preferred ? ' (preferred)' : '') }), el('dd', { text: v })]),
+    el('dt', { text: 'maxLength' }), el('dd', { text: tpl.maxLength }));
+}
+loaders.status = loadStatus;
+
+loadSystems().then(loadModels).catch(err => toast(err.message, true));
+</script>
+</body>
+</html>
+`;

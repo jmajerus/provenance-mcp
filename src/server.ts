@@ -9,6 +9,9 @@ import { REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type 
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
 import type { Follower } from './follow.js';
+import { ADMIN_PAGE } from './admin-page.js';
+import { N as normalise } from './rules/table.js';
+import type { OverlayInput } from './store.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { stamp } from './rules/stamp.js';
@@ -381,6 +384,32 @@ export function createApp(options: AppOptions) {
     return send(res, 200, { creditLine, contributors, warnings, errors, matchTable: t.t.sources });
   }
 
+  /** Add (no id) or edit an overlay entry. The served table is rebuilt at once. */
+  async function saveOverlay(req: IncomingMessage, res: ServerResponse, id?: number) {
+    if (id !== undefined && !store.getOverlay(id)) throw new HttpError(404, 'No such overlay entry.');
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const t = table.current().table;
+    const label = clipText(body?.label, 100);
+    if (!label) throw new HttpError(400, 'label is required.');
+    const local = body?.local === true;
+    const model = clipText(body?.model, 200);
+    if (local && model) throw new HttpError(400, 'A local exception has no models.dev id.');
+    if (!local && !model) throw new HttpError(400, 'model (a models.dev provider/id) is required unless local is set.');
+    const row = model ? t.modelsById.get(model.toLowerCase()) : null;
+    if (model && !row) throw new HttpError(400, `${model} is not in the models.dev snapshot. Use provider/id, or mark it local.`);
+    const systems = Array.isArray(body?.systems) ? [...new Set(body.systems.filter((x): x is string => typeof x === 'string'))] : [];
+    const unknown = systems.filter(x => !t.systemsBySlug.has(x));
+    if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
+    const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
+    let entry;
+    try { entry = store.saveOverlay(input, id); } catch (error) {
+      if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
+      throw error;
+    }
+    options.follower?.rebuildTable();
+    return send(res, id === undefined ? 201 : 200, { entry, revision: store.overlayRevision() });
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -389,6 +418,56 @@ export function createApp(options: AppOptions) {
     }
     const auth = await authorizeRequest(req, path, access, keys);
     if (auth.via === 'public') throw new HttpError(403, 'Sign in through Cloudflare Access.');
+    // Writes from a browser must come from this origin (the admin page); API clients send no Origin.
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = header(req, 'origin');
+      if (origin) {
+        let ok = false;
+        try { ok = new URL(origin).host.toLowerCase() === String(req.headers.host ?? '').toLowerCase(); } catch { ok = false; }
+        if (!ok) throw new HttpError(403, 'Cross-origin write refused.');
+      }
+    }
+    if (path === '/admin' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+        'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'",
+        'x-frame-options': 'DENY' });
+      return void res.end(ADMIN_PAGE);
+    }
+    if (path === '/api/overlay' && req.method === 'GET') {
+      return send(res, 200, { revision: store.overlayRevision(), entries: store.listOverlay() });
+    }
+    if (path === '/api/overlay/export' && req.method === 'GET') {
+      return send(res, 200, {
+        revision: store.overlayRevision(),
+        exportedFrom: 'provenance-mcp admin', exportedAt: new Date().toISOString(),
+        note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems apply to every system.',
+        entries: store.listOverlay().map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
+          ...(e.systems.length ? { systems: e.systems } : {}), ...(e.note ? { note: e.note } : {}) })),
+      }, { 'content-disposition': 'attachment; filename="overlay.json"' });
+    }
+    if (path === '/api/overlay' && req.method === 'POST') return saveOverlay(req, res);
+    const overlayItem = /^\/api\/overlay\/(\d+)$/.exec(path);
+    if (overlayItem && req.method === 'PUT') return saveOverlay(req, res, Number(overlayItem[1]));
+    if (overlayItem && req.method === 'DELETE') {
+      if (!store.deleteOverlay(Number(overlayItem[1]))) throw new HttpError(404, 'No such overlay entry.');
+      options.follower?.rebuildTable();
+      return send(res, 200, { revision: store.overlayRevision() });
+    }
+    if (path === '/api/models' && req.method === 'GET') {
+      const q = normalise(url.searchParams.get('q') ?? '');
+      const t = table.current().table;
+      if (q.length < 2) return send(res, 200, { models: [] });
+      const hits = t.t.models.filter(m => m.id.toLowerCase().includes(q) || normalise(m.name).includes(q))
+        .sort((a, b) => Number(!t.makers.has(a.provider)) - Number(!t.makers.has(b.provider)) || a.id.localeCompare(b.id))
+        .slice(0, 25).map(m => ({ id: m.id, name: m.name, maker: t.makers.has(m.provider) }));
+      return send(res, 200, { models: hits });
+    }
+    if (path === '/api/credit-templates' && req.method === 'GET') return send(res, 200, table.current().table.t.credit);
+    if (path === '/api/systems' && req.method === 'GET') {
+      const t = table.current().table;
+      return send(res, 200, { systems: t.t.systems.map(x => ({ slug: x.slug, label: x.label, status: x.status, provider: x.provider, sets: x.sets ?? [] })),
+        providers: t.t.providers, sources: t.t.sources });
+    }
     if (path === '/mcp') return handleMcp(req, res);
     if (path === '/api/match-table' && req.method === 'GET') {
       return send(res, 200, table.current().text, { 'cache-control': 'no-cache' });
@@ -428,7 +507,8 @@ export function createApp(options: AppOptions) {
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
-      return send(res, 200, { stamps: store.listStamps(100, url.searchParams.get('app') ?? undefined) });
+      const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 1000);
+      return send(res, 200, { stamps: store.listStamps(limit, url.searchParams.get('app') ?? undefined) });
     }
     throw new HttpError(404, 'Not found.');
   }

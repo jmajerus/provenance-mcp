@@ -494,6 +494,22 @@ It edits:
 - **Sightings review,** as above.
 
 It does not edit systems or providers; terminology-mcp's editor does.
+
+**Built 2026-11-28** as `/admin` on the service:
+
+- The model overlay is stored in the service's database. It was seeded once
+  from `data/overlay.json`, and the admin page owns it from then on (John,
+  2026-11-28).
+- Edits take effect at once: the served table merges the stored overlay, and
+  `sources.overlay` = `{revision, source: "service"}`.
+- *Export* writes `overlay.json` for committing back to the repo.
+- Vendoring consumers take the table from `GET /api/match-table`, not the
+  repo file.
+- Credit templates are shown read-only. They change in `data/credit.json`
+  and a deploy, because their wording affects every app and CC's frozen parse
+  rules.
+- The page also reviews sightings, and shows stamps, probes and the follow
+  status.
 It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
 list, and the `modelSuggestions` freeze kind.
 
