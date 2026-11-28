@@ -1,0 +1,209 @@
+# Conformance fixtures
+
+These fixtures are **normative**. Every implementation of the shared
+provenance rules must pass them: the TypeScript package here, iasp-build's
+Python port, and any later one. If [../docs/DESIGN.md](../docs/DESIGN.md)
+and a fixture disagree, the fixture wins and the prose gets fixed.
+
+Fixture set version: **1** (2026-11-27). Match table schema: **1**.
+
+## Files
+
+| File | Area | Function under test | Python port |
+|---|---|---|---|
+| `table.json` | — | The frozen match table every case runs against | yes |
+| `match-system.json` | `matchSystem` | `resolve(contributor)`: the `kind`, `system` and `warnings` parts | yes |
+| `resolve-model.json` | `resolveModel` | `resolve(contributor)`: the `model` and `warnings` parts | yes |
+| `kind.json` | `kind` | `resolve(contributor)`: kind derivation and explicit `kind` | yes |
+| `collaboration.json` | `collaboration` | `inferCollaboration(contributors, {mixedDefault})` and `validate(provenance, {authors?})` | yes |
+| `credit-line.json` | `creditLine` | `renderCreditLine(provenance, params)` | yes |
+| `stamp.json` | `stamp` | Stamp core. **Not written yet:** it waits on how system families are modelled (DESIGN.md, open question 1) | no |
+
+### `table.json`
+
+A match table in schema 1, frozen for the fixtures. Cases must not move when
+the live vocabulary does. It was built on 2026-11-27 from:
+
+- `generative-systems` at version 695;
+- a subset of models.dev from the same day;
+- a sample overlay taken from Concept Clusters' picker labels.
+
+Entries with `"fixture": true` are synthetic and exist only to exercise a rule:
+
+- `fixture-retired`: a retired system with alternative labels;
+- `fixture-shared-1`: a bare id listed under two makers.
+
+Refreshing the table is a breaking change to the fixture set.
+
+## Case format
+
+```json
+{
+  "area": "matchSystem",
+  "cases": [
+    { "id": "label-exact", "note": "…", "input": { … }, "params": { … }, "expect": { … } }
+  ]
+}
+```
+
+- `id` is unique within its file and stable. Never reuse a retired id.
+- `note` explains the rule. It is not compared.
+- **`expect` is a subset match.** Every key present in `expect` must equal the
+  actual value, recursively. Keys absent from `expect` are not checked.
+- `warnings` and `errors` arrays are compared **as sets, exactly**: no
+  missing codes and no extra ones.
+- `null` in `expect` means the actual value must be `null`.
+
+Inputs by area:
+
+| Area | `input` | `params` |
+|---|---|---|
+| `matchSystem`, `resolveModel`, `kind` | `{ "contributor": <string or object> }` | — |
+| `collaboration` (infer) | `{ "contributors": [...] }` | `mixedDefault` |
+| `collaboration` (validate) | `{ "provenance": ... }` | `authors` (optional list of author names) |
+| `creditLine` | `{ "provenance": ... }` | `mixedDefault`, `preferred`, `maxLength`, `templates` (local override), all optional |
+
+## Rules
+
+### Normalisation
+
+`N(s)` trims the string, collapses each run of whitespace to one space, and
+lowercases it. Every comparison of names, labels, ids and model names is
+done on `N`.
+
+### System matching
+
+For a contributor `name`:
+
+1. If `N(name)` equals `N` of a system's `label` or of one of its
+   `altLabels`, the system matches with match `label` or `altLabel`. A label
+   wins over another system's alt label.
+2. Otherwise, if `name` matches `^(.+?)\s+\((.+)\)$`, split it at the first
+   ` (`. `base` is the text before; `tail` is the text between that and the
+   final `)`, nested parentheses included. If `base` matches a system as in
+   step 1, that system matches.
+3. Otherwise the system is unresolved:
+   - if `N(base)` (or `N(name)` when there's no tail) equals a provider's
+     label or slug, add `providerNotContributor`;
+   - else, if there was a tail, add `generativeTailUnknownName`.
+
+Only systems match: providers never do, and a slug is not a label.
+Retired systems match and add `retiredSystem`. There is no prefix or partial
+matching. Concept Clusters' prefix matcher accepts more than this, and it
+must converge on these rules.
+
+### Kind
+
+- An explicit `kind: "human"` gives kind `human`. The system is cleared, with
+  match `kindOverride`, even when the name matched.
+- An explicit `kind: "generative"` on an unmatched name gives match
+  `kindOverride`. On a matched name, it changes nothing.
+- An explicit kind suppresses `generativeTailUnknownName`.
+- Otherwise kind is `generative` when a system matched, else `human`.
+- "generative assistance" is not a system. The unnamed contributor must be
+  stored with `kind: "generative"`.
+
+### Model resolution
+
+The model string is `contributor.model` when present, otherwise the tail. An
+explicit `model` wins over a tail. `written` is that string, trimmed.
+
+1. No model: match `none`.
+2. **If it contains `/`,** it is a qualified id and must exist exactly. If
+   found, match `providerId`. A reseller-qualified id such as
+   `azure/gpt-6-sol` is kept as written and has `maker: null`. If not found,
+   it does not fall through: the model is unresolved with `unknownModel`.
+3. **Bare id:** compare it with the id part of every row.
+   - exactly one maker row has it: match `modelId`;
+   - two or more maker rows have it: unresolved, `bareIdAmbiguous`;
+   - only non-maker rows have it: unresolved, `bareIdNoMaker`.
+4. **Display name:** compare with the `name` of maker rows only, first as
+   written, then as `"<system label> <model>"`. That second form restores
+   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match `modelName`.
+5. **Overlay label:** compare with overlay labels in the same two forms.
+   Match `overlayLabel`. A `local` overlay entry gives `id: null`,
+   `local: true`, and `pickerLabel` set to the overlay label, with no warning.
+6. Otherwise the model is unresolved: match `unlisted` with no warning when the
+   contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
+
+A model that resolves ignores `unlisted`. The model is resolved even when the
+system is not.
+
+Result fields:
+
+| Field | Value |
+|---|---|
+| `id` | normalized `provider/id` |
+| `name` | the models.dev name |
+| `maker` | the row's provider, if it is a maker, else `null` |
+| `makerLabel` | the maker's label |
+| `pickerLabel` | the first overlay label whose `model` is `id`, else `null` |
+| `local` | `true` only for a local overlay entry |
+| `written` | the model string as written |
+| `match` | how it matched |
+
+### Collaboration
+
+- **Inference:** humans only → `human`; generative only → `ai`; both →
+  `params.mixedDefault`; no contributors → `null`.
+- **Validation** returns error codes:
+
+| Code | When |
+|---|---|
+| `provenanceNotObject` | provenance is not an object |
+| `contributorsEmpty` | `contributors` is missing, not a list, or empty |
+| `contributorInvalid` | an entry is neither a non-empty string nor an object with a non-empty `name` |
+| `kindInvalid` | `kind` present but not `human`/`generative` |
+| `reasoningInvalid` | `reasoning` present but not one of `default light medium high extra extraHigh ultra max noThinking` |
+| `duplicateName` | two entries with the same `N(name)` |
+| `collaborationInvalid` | `collaboration` present but not one of the four values |
+| `humanWithGenerative` | `human` with a generative contributor |
+| `aiWithHuman` | `ai` with a human contributor |
+| `primaryNeedsBoth` | `humanPrimary`/`aiPrimary` without at least one of each kind |
+| `reviewedByInvalid` | `reviewedBy` present but not a non-empty string |
+| `reviewedByTooLong` | `reviewedBy` longer than 80 characters after whitespace normalisation |
+| `authorNotContributor` | an entry of `params.authors` is not a human contributor, once per author |
+
+A missing `collaboration` is not an error.
+
+### Credit line
+
+1. **Collaboration:** use `provenance.collaboration`, or infer it with
+   `mixedDefault`, which defaults to `humanPrimary`. If it isn't one of the four
+   values, there is no line.
+2. **Author list:** human contributors' names, as written and trimmed, in order.
+3. **Hosts list:** generative contributors in order. Drop "generative
+   assistance" if any named generative contributor is present. Each byline name is:
+   - the label: the system label, or for an unmatched name, the tail's base
+     (or the whole name when there's no tail);
+   - the model display: `pickerLabel`, else `name`, else `written`;
+   - drop a leading `"<label> "` from the display, and drop the display
+     entirely if it equals the label;
+   - the result is `"<label> (<display>)"`, or just the label.
+4. **Joining:** one item as is; two as `A and B`; three or more as `A, B, and C`.
+5. **Template:**
+
+| Collaboration | Both lists | Hosts only | Authors only |
+|---|---|---|---|
+| `human` | — | — | `humanOnly` |
+| `ai` | — | `draftedOnly` | — |
+| `humanPrimary` | the `preferred` template | `draftedOnly` | `humanOnly` |
+| `aiPrimary` | `aiPrimary` | `draftedOnly` | `humanOnly` |
+
+   Any other combination has no line. `human` uses only the authors, and
+   `ai` only the hosts.
+
+6. **Reviewer:** append `; reviewed by <reviewedBy>` (whitespace normalized)
+   when `reviewedBy` is valid.
+7. **Length:** if the line is longer than `maxLength`, drop the reviewer
+   suffix. If it's still too long, there is no line.
+
+`params.templates` is a local override. It is merged over the table's
+templates, and callers must log it (DESIGN.md, "Credit templates").
+
+**Not yet covered:**
+
+- reasoning and switch suffixes in byline names;
+- the Claude-family collapse when both Claude and Claude Code are credited.
+
+Both wait on DESIGN.md open question 1, and they'll come in a later fixture set.

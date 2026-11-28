@@ -1,0 +1,40 @@
+{
+  "area": "kind",
+  "cases": [
+    { "id": "system-is-generative", "input": { "contributor": "Codex" }, "expect": { "kind": "generative" } },
+    { "id": "unknown-is-human", "input": { "contributor": "Jane Doe" }, "expect": { "kind": "human" } },
+    { "id": "provider-is-human", "input": { "contributor": "Anthropic" }, "expect": { "kind": "human" } },
+    {
+      "id": "override-human-on-system-name",
+      "note": "A person who happens to be named Claude.",
+      "input": { "contributor": { "name": "Claude", "kind": "human" } },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "kindOverride" }, "warnings": [] }
+    },
+    {
+      "id": "override-generative-on-unknown-name",
+      "input": { "contributor": { "name": "NewTool", "kind": "generative" } },
+      "expect": { "kind": "generative", "system": { "slug": null, "match": "kindOverride" }, "warnings": [] }
+    },
+    {
+      "id": "override-suppresses-unknown-tail-warning",
+      "input": { "contributor": { "name": "NewTool (nt-model-1)", "kind": "generative" } },
+      "expect": { "kind": "generative", "system": { "match": "kindOverride" }, "model": { "written": "nt-model-1", "match": "unresolved" }, "warnings": ["unknownModel"] }
+    },
+    {
+      "id": "override-agreeing-with-match",
+      "input": { "contributor": { "name": "Codex", "kind": "generative" } },
+      "expect": { "kind": "generative", "system": { "slug": "codex", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "unnamed-contributor-needs-explicit-kind",
+      "input": { "contributor": { "name": "generative assistance", "kind": "generative" } },
+      "expect": { "kind": "generative", "system": { "slug": null, "match": "kindOverride" }, "warnings": [] }
+    },
+    {
+      "id": "unnamed-contributor-without-kind-is-human",
+      "note": "'generative assistance' is deliberately not a system, so stored entries must carry kind.",
+      "input": { "contributor": "generative assistance" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" } }
+    }
+  ]
+}

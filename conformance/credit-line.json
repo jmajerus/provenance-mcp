@@ -1,0 +1,44 @@
+{
+  "area": "creditLine",
+  "cases": [
+    { "id": "human-one", "input": { "provenance": { "collaboration": "human", "contributors": ["Jane Doe"] } }, "expect": { "line": "By Jane Doe" } },
+    { "id": "human-two", "input": { "provenance": { "collaboration": "human", "contributors": ["Jane Doe", "John Roe"] } }, "expect": { "line": "By Jane Doe and John Roe" } },
+    { "id": "ai-one", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude"] } }, "expect": { "line": "Drafted with Claude" } },
+    { "id": "ai-three-oxford-comma", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude", "Codex", "Cursor"] } }, "expect": { "line": "Drafted with Claude, Codex, and Cursor" } },
+    { "id": "human-primary-directed", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"] } }, "expect": { "line": "By Claude, with editorial direction by John Majerus" } },
+    { "id": "human-primary-compact", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"] } }, "params": { "preferred": "compact" }, "expect": { "line": "Claude; editor: John Majerus" } },
+    { "id": "ai-primary", "input": { "provenance": { "collaboration": "aiPrimary", "contributors": ["Claude", "John Majerus"] } }, "expect": { "line": "Drafted with Claude; edited by John Majerus" } },
+    { "id": "human-primary-hosts-only-falls-back", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["Claude"] } }, "expect": { "line": "Drafted with Claude" } },
+    { "id": "ai-primary-authors-only-falls-back", "input": { "provenance": { "collaboration": "aiPrimary", "contributors": ["Jane Doe"] } }, "expect": { "line": "By Jane Doe" } },
+    { "id": "human-mode-without-humans", "input": { "provenance": { "collaboration": "human", "contributors": ["Claude"] } }, "expect": { "line": null } },
+    { "id": "unknown-collaboration", "input": { "provenance": { "collaboration": "mixed", "contributors": ["Jane Doe", "Claude"] } }, "expect": { "line": null } },
+    { "id": "inferred-manuscript-default", "input": { "provenance": { "contributors": ["John Majerus", "Claude"] } }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "line": "By Claude, with editorial direction by John Majerus" } },
+    { "id": "inferred-concept-clusters-default", "input": { "provenance": { "contributors": ["John Majerus", "Claude"] } }, "params": { "mixedDefault": "aiPrimary" }, "expect": { "line": "Drafted with Claude; edited by John Majerus" } },
+    { "id": "inferred-default-is-human-primary", "input": { "provenance": { "contributors": ["John Majerus", "Claude"] } }, "expect": { "line": "By Claude, with editorial direction by John Majerus" } },
+
+    { "id": "model-display-name-prefix-stripped", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "Claude", "model": "anthropic/claude-opus-5-5" }] } }, "expect": { "line": "Drafted with Claude (Opus 5.5)" } },
+    { "id": "model-bare-id-normalised", "input": { "provenance": { "collaboration": "ai", "contributors": ["Codex (gpt-6-sol)"] } }, "expect": { "line": "Drafted with Codex (GPT-6 Sol)" } },
+    { "id": "model-picker-label-preferred", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "ZCode", "model": "zai/glm-5.3" }] } }, "expect": { "line": "Drafted with ZCode (GLM 5.3)" } },
+    { "id": "model-picker-label-prefix-stripped", "input": { "provenance": { "collaboration": "ai", "contributors": ["Cursor (Grok 4.6)"] } }, "expect": { "line": "Drafted with Cursor (Grok 4.6)" } },
+    { "id": "model-stored-short-form-kept", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude (Opus 5.5)"] } }, "expect": { "line": "Drafted with Claude (Opus 5.5)" } },
+    { "id": "model-local-overlay", "input": { "provenance": { "collaboration": "ai", "contributors": ["Cursor (Composer 2.5)"] } }, "expect": { "line": "Drafted with Cursor (Composer 2.5)" } },
+    { "id": "model-unresolved-as-written", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "Muse", "model": "Muse Spark 2.0", "unlisted": true }] } }, "expect": { "line": "Drafted with Muse (Spark 2.0)" } },
+    { "id": "model-reseller-qualified", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "GitHub Copilot", "model": "azure/gpt-6-sol" }] } }, "expect": { "line": "Drafted with GitHub Copilot (GPT-6 Sol)" } },
+    { "id": "system-label-normalised", "input": { "provenance": { "collaboration": "ai", "contributors": ["claude code"] } }, "expect": { "line": "Drafted with Claude Code" } },
+    { "id": "alt-label-renders-current-label", "input": { "provenance": { "collaboration": "ai", "contributors": ["Legacy Helper"] } }, "expect": { "line": "Drafted with Old Helper" } },
+    { "id": "unknown-generative-override", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "NewTool", "kind": "generative" }] } }, "expect": { "line": "Drafted with NewTool" } },
+    { "id": "unknown-generative-override-with-tail", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "NewTool (nt-1)", "kind": "generative" }] } }, "expect": { "line": "Drafted with NewTool (nt-1)" } },
+
+    { "id": "unnamed-alone", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "generative assistance", "kind": "generative" }] } }, "expect": { "line": "Drafted with generative assistance" } },
+    { "id": "unnamed-dropped-beside-named", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "generative assistance", "kind": "generative" }, "Claude"] } }, "expect": { "line": "Drafted with Claude" } },
+    { "id": "unnamed-with-human", "input": { "provenance": { "collaboration": "aiPrimary", "contributors": [{ "name": "generative assistance", "kind": "generative" }, "John Majerus"] } }, "expect": { "line": "Drafted with generative assistance; edited by John Majerus" } },
+
+    { "id": "reviewed-by", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"], "reviewedBy": "Jane Editor" } }, "expect": { "line": "By Claude, with editorial direction by John Majerus; reviewed by Jane Editor" } },
+    { "id": "reviewed-by-whitespace", "input": { "provenance": { "collaboration": "human", "contributors": ["Jane Doe"], "reviewedBy": "  Jane   Editor " } }, "expect": { "line": "By Jane Doe; reviewed by Jane Editor" } },
+    { "id": "reviewed-by-invalid-ignored", "input": { "provenance": { "collaboration": "human", "contributors": ["Jane Doe"], "reviewedBy": "  " } }, "expect": { "line": "By Jane Doe" } },
+    { "id": "max-length-drops-reviewer", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"], "reviewedBy": "Jane Editor" } }, "params": { "maxLength": 60 }, "expect": { "line": "By Claude, with editorial direction by John Majerus" } },
+    { "id": "max-length-exact-fit", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"] } }, "params": { "maxLength": 51 }, "expect": { "line": "By Claude, with editorial direction by John Majerus" } },
+    { "id": "max-length-no-line", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", "Claude"] } }, "params": { "maxLength": 50 }, "expect": { "line": null } },
+    { "id": "local-template-override", "note": "Allowed only when absolutely necessary; the caller must log it.", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude"] } }, "params": { "templates": { "draftedOnly": "Made with {hosts}" } }, "expect": { "line": "Made with Claude" } }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "area": "matchSystem",
+  "cases": [
+    {
+      "id": "label-exact",
+      "input": { "contributor": "Claude" },
+      "expect": {
+        "kind": "generative",
+        "system": { "slug": "claude", "label": "Claude", "status": "active", "provider": "anthropic", "providerLabel": "Anthropic", "match": "label" },
+        "warnings": []
+      }
+    },
+    {
+      "id": "label-case-insensitive",
+      "input": { "contributor": "claude code" },
+      "expect": { "kind": "generative", "system": { "slug": "claude-code", "label": "Claude Code", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "label-whitespace-normalised",
+      "input": { "contributor": "  Claude   Code " },
+      "expect": { "system": { "slug": "claude-code", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "tail-bare-model",
+      "input": { "contributor": "Codex (gpt-6-sol)" },
+      "expect": { "kind": "generative", "system": { "slug": "codex", "provider": "openai", "providerLabel": "OpenAI", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "tail-qualified-model",
+      "input": { "contributor": "Cursor (xai/grok-4.7)" },
+      "expect": { "system": { "slug": "cursor", "provider": "cursor", "providerLabel": "Cursor", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "tail-nested-parentheses",
+      "note": "Split at the first ' (' and take everything up to the final ')'.",
+      "input": { "contributor": "Claude (Claude Haiku 4.5 (latest))" },
+      "expect": { "system": { "slug": "claude", "match": "label" }, "model": { "written": "Claude Haiku 4.5 (latest)" }, "warnings": [] }
+    },
+    {
+      "id": "empty-tail-is-not-a-tail",
+      "input": { "contributor": "Claude ()" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": [] }
+    },
+    {
+      "id": "cli-label-is-its-own-system",
+      "note": "'Gemini CLI' is an exact label, not Gemini plus a suffix.",
+      "input": { "contributor": "Gemini CLI" },
+      "expect": { "system": { "slug": "gemini-cli", "provider": "google", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "slug-shared-with-provider",
+      "note": "cursor is both a provider and a system; the system matches and no provider warning is raised.",
+      "input": { "contributor": "Cursor" },
+      "expect": { "kind": "generative", "system": { "slug": "cursor", "provider": "cursor", "match": "label" }, "warnings": [] }
+    },
+    {
+      "id": "alt-label",
+      "input": { "contributor": "Legacy Helper" },
+      "expect": { "kind": "generative", "system": { "slug": "fixture-retired", "label": "Old Helper", "status": "retired", "match": "altLabel" }, "warnings": ["retiredSystem"] }
+    },
+    {
+      "id": "retired-label-still-matches",
+      "input": { "contributor": "Old Helper" },
+      "expect": { "kind": "generative", "system": { "slug": "fixture-retired", "status": "retired", "match": "label" }, "warnings": ["retiredSystem"] }
+    },
+    {
+      "id": "alt-label-with-tail",
+      "input": { "contributor": "old-helper-cli (gpt-6-sol)" },
+      "expect": { "system": { "slug": "fixture-retired", "match": "altLabel" }, "warnings": ["retiredSystem"] }
+    },
+    {
+      "id": "provider-never-matches",
+      "input": { "contributor": "Anthropic" },
+      "expect": {
+        "kind": "human",
+        "system": { "slug": null, "label": null, "status": null, "provider": null, "providerLabel": null, "match": "unresolved" },
+        "warnings": ["providerNotContributor"]
+      }
+    },
+    {
+      "id": "provider-slug-never-matches",
+      "input": { "contributor": "z-ai" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": ["providerNotContributor"] }
+    },
+    {
+      "id": "provider-with-tail",
+      "note": "The provider warning replaces the unknown-tail warning; the model is still resolved.",
+      "input": { "contributor": "OpenAI (gpt-6-sol)" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "model": { "id": "openai/gpt-6-sol" }, "warnings": ["providerNotContributor"] }
+    },
+    {
+      "id": "unknown-name-is-human",
+      "input": { "contributor": "Jane Doe" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "model": { "match": "none" }, "warnings": [] }
+    },
+    {
+      "id": "unknown-name-with-tail",
+      "input": { "contributor": "NewTool (nt-model-1)" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": ["generativeTailUnknownName", "unknownModel"] }
+    },
+    {
+      "id": "unknown-name-with-known-model",
+      "input": { "contributor": "NewTool (gpt-6-sol)" },
+      "expect": { "kind": "human", "system": { "match": "unresolved" }, "model": { "id": "openai/gpt-6-sol" }, "warnings": ["generativeTailUnknownName"] }
+    },
+    {
+      "id": "no-prefix-matching",
+      "note": "'Claude Codex' is not Claude. Concept Clusters' prefix matcher must converge on this.",
+      "input": { "contributor": "Claude Codex" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": [] }
+    },
+    {
+      "id": "slug-is-not-a-label",
+      "note": "Client ids appear in MCP frames, not in written credits.",
+      "input": { "contributor": "claude-code" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": [] }
+    },
+    {
+      "id": "short-name-needs-alt-label",
+      "note": "'Copilot' is not a label in this table; adding it is a vocabulary change, not a matcher rule.",
+      "input": { "contributor": "Copilot" },
+      "expect": { "kind": "human", "system": { "slug": null, "match": "unresolved" }, "warnings": [] }
+    },
+    {
+      "id": "object-entry-name",
+      "input": { "contributor": { "name": "GitHub Copilot" } },
+      "expect": { "kind": "generative", "system": { "slug": "copilot", "provider": "microsoft", "providerLabel": "Microsoft", "match": "label" }, "warnings": [] }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "area": "collaboration",
+  "cases": [
+    { "id": "infer-humans-only", "input": { "contributors": ["Jane Doe", "John Roe"] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": "human" } },
+    { "id": "infer-generative-only", "input": { "contributors": ["Claude", "Codex (gpt-6-sol)"] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": "ai" } },
+    { "id": "infer-mixed-manuscript-default", "input": { "contributors": ["John Majerus", "Claude"] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": "humanPrimary" } },
+    { "id": "infer-mixed-concept-clusters-default", "input": { "contributors": ["John Majerus", "Claude"] }, "params": { "mixedDefault": "aiPrimary" }, "expect": { "collaboration": "aiPrimary" } },
+    { "id": "infer-empty", "input": { "contributors": [] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": null } },
+    { "id": "infer-provider-counts-as-human", "input": { "contributors": ["Anthropic", "Jane Doe"] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": "human" } },
+    { "id": "infer-kind-override-human", "input": { "contributors": [{ "name": "Claude", "kind": "human" }, "Jane Doe"] }, "params": { "mixedDefault": "humanPrimary" }, "expect": { "collaboration": "human" } },
+    { "id": "infer-unnamed-contributor", "input": { "contributors": [{ "name": "generative assistance", "kind": "generative" }, "John Majerus"] }, "params": { "mixedDefault": "aiPrimary" }, "expect": { "collaboration": "aiPrimary" } },
+
+    { "id": "valid-human-primary", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["John Majerus", { "name": "Claude", "model": "anthropic/claude-opus-5-5", "reasoning": "high" }], "reviewedBy": "Jane Editor" } }, "expect": { "errors": [] } },
+    { "id": "valid-missing-collaboration", "input": { "provenance": { "contributors": ["John Majerus", "Claude"] } }, "expect": { "errors": [] } },
+    { "id": "valid-distinct-model-rows", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude (Opus 5)", "Claude (Opus 5.5)"] } }, "expect": { "errors": [] } },
+    { "id": "not-an-object", "input": { "provenance": ["Claude"] }, "expect": { "errors": ["provenanceNotObject"] } },
+    { "id": "contributors-missing", "input": { "provenance": { "collaboration": "ai" } }, "expect": { "errors": ["contributorsEmpty"] } },
+    { "id": "contributors-empty", "input": { "provenance": { "collaboration": "ai", "contributors": [] } }, "expect": { "errors": ["contributorsEmpty"] } },
+    { "id": "contributor-empty-name", "input": { "provenance": { "contributors": ["Jane Doe", { "name": "  " }] } }, "expect": { "errors": ["contributorInvalid"] } },
+    { "id": "contributor-wrong-type", "input": { "provenance": { "contributors": ["Jane Doe", 42] } }, "expect": { "errors": ["contributorInvalid"] } },
+    { "id": "kind-invalid", "input": { "provenance": { "contributors": ["Jane Doe", { "name": "Robo", "kind": "robot" }] } }, "expect": { "errors": ["kindInvalid"] } },
+    { "id": "reasoning-invalid", "input": { "provenance": { "collaboration": "ai", "contributors": [{ "name": "Claude", "reasoning": "turbo" }] } }, "expect": { "errors": ["reasoningInvalid"] } },
+    { "id": "duplicate-name-case-insensitive", "input": { "provenance": { "collaboration": "ai", "contributors": ["Claude", "claude"] } }, "expect": { "errors": ["duplicateName"] } },
+    { "id": "collaboration-invalid", "input": { "provenance": { "collaboration": "mixed", "contributors": ["Jane Doe", "Claude"] } }, "expect": { "errors": ["collaborationInvalid"] } },
+    { "id": "human-with-generative", "input": { "provenance": { "collaboration": "human", "contributors": ["Jane Doe", "Claude"] } }, "expect": { "errors": ["humanWithGenerative"] } },
+    { "id": "ai-with-human", "input": { "provenance": { "collaboration": "ai", "contributors": ["Jane Doe", "Claude"] } }, "expect": { "errors": ["aiWithHuman"] } },
+    { "id": "human-primary-needs-generative", "input": { "provenance": { "collaboration": "humanPrimary", "contributors": ["Jane Doe"] } }, "expect": { "errors": ["primaryNeedsBoth"] } },
+    { "id": "ai-primary-needs-human", "input": { "provenance": { "collaboration": "aiPrimary", "contributors": ["Claude"] } }, "expect": { "errors": ["primaryNeedsBoth"] } },
+    { "id": "reviewed-by-blank", "input": { "provenance": { "contributors": ["Jane Doe"], "reviewedBy": "   " } }, "expect": { "errors": ["reviewedByInvalid"] } },
+    { "id": "reviewed-by-wrong-type", "input": { "provenance": { "contributors": ["Jane Doe"], "reviewedBy": 5 } }, "expect": { "errors": ["reviewedByInvalid"] } },
+    { "id": "reviewed-by-too-long", "input": { "provenance": { "contributors": ["Jane Doe"], "reviewedBy": "Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } }, "expect": { "errors": ["reviewedByTooLong"] } },
+    { "id": "reviewed-by-80-after-normalising", "input": { "provenance": { "contributors": ["Jane Doe"], "reviewedBy": "  Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa      Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  " } }, "expect": { "errors": [] } },
+    { "id": "author-listed", "input": { "provenance": { "contributors": ["John Majerus", "Claude"] } }, "params": { "authors": ["john majerus"] }, "expect": { "errors": [] } },
+    { "id": "author-missing", "input": { "provenance": { "contributors": ["Claude"] } }, "params": { "authors": ["John Majerus"] }, "expect": { "errors": ["authorNotContributor"] } },
+    { "id": "several-errors", "input": { "provenance": { "collaboration": "human", "contributors": ["Claude", "claude"], "reviewedBy": "" } }, "expect": { "errors": ["duplicateName", "humanWithGenerative", "reviewedByInvalid"] } }
+  ]
+}

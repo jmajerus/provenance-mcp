@@ -1,0 +1,157 @@
+{
+  "area": "resolveModel",
+  "cases": [
+    {
+      "id": "no-model",
+      "input": { "contributor": "Claude" },
+      "expect": { "model": { "id": null, "name": null, "maker": null, "makerLabel": null, "pickerLabel": null, "local": false, "written": null, "match": "none" }, "warnings": [] }
+    },
+    {
+      "id": "qualified-maker-id",
+      "input": { "contributor": { "name": "Claude", "model": "anthropic/claude-opus-5-5" } },
+      "expect": {
+        "model": { "id": "anthropic/claude-opus-5-5", "name": "Claude Opus 5.5", "maker": "anthropic", "makerLabel": "Anthropic", "pickerLabel": null, "local": false, "written": "anthropic/claude-opus-5-5", "match": "providerId" },
+        "warnings": []
+      }
+    },
+    {
+      "id": "qualified-id-case-insensitive",
+      "input": { "contributor": { "name": "Claude", "model": "Anthropic/Claude-Opus-5-5" } },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5", "written": "Anthropic/Claude-Opus-5-5", "match": "providerId" }, "warnings": [] }
+    },
+    {
+      "id": "qualified-reseller-id-kept",
+      "note": "An explicitly qualified reseller id is respected, not rewritten to the maker.",
+      "input": { "contributor": { "name": "GitHub Copilot", "model": "azure/gpt-6-sol" } },
+      "expect": { "model": { "id": "azure/gpt-6-sol", "name": "GPT-6 Sol", "maker": null, "makerLabel": null, "match": "providerId" }, "warnings": [] }
+    },
+    {
+      "id": "qualified-unknown-does-not-fall-through",
+      "input": { "contributor": { "name": "Codex", "model": "openai/gpt-9" } },
+      "expect": { "model": { "id": null, "written": "openai/gpt-9", "match": "unresolved" }, "warnings": ["unknownModel"] }
+    },
+    {
+      "id": "bare-id-resolves-to-maker",
+      "note": "gpt-6-sol is also listed under azure; the maker wins.",
+      "input": { "contributor": "Codex (gpt-6-sol)" },
+      "expect": { "model": { "id": "openai/gpt-6-sol", "name": "GPT-6 Sol", "maker": "openai", "makerLabel": "OpenAI", "written": "gpt-6-sol", "match": "modelId" }, "warnings": [] }
+    },
+    {
+      "id": "bare-id-reseller-only",
+      "input": { "contributor": { "name": "Cursor", "model": "qwen3.8-27b" } },
+      "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["bareIdNoMaker"] }
+    },
+    {
+      "id": "bare-id-two-makers",
+      "input": { "contributor": { "name": "Codex", "model": "fixture-shared-1" } },
+      "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["bareIdAmbiguous"] }
+    },
+    {
+      "id": "bare-id-gives-picker-label",
+      "note": "Reverse overlay mapping: Codex reports a slug, the table gives the picker label.",
+      "input": { "contributor": { "name": "Codex", "model": "gpt-5.6-sol" } },
+      "expect": { "model": { "id": "openai/gpt-5.6-sol", "pickerLabel": "GPT-5.6 Sol", "match": "modelId" }, "warnings": [] }
+    },
+    {
+      "id": "display-name",
+      "input": { "contributor": { "name": "Claude", "model": "Claude Opus 5.5" } },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "display-name-case-insensitive",
+      "input": { "contributor": { "name": "Claude", "model": "claude opus 5.5" } },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "display-name-with-parentheses",
+      "input": { "contributor": "Claude (Claude Haiku 4.5 (latest))" },
+      "expect": { "model": { "id": "anthropic/claude-haiku-4-5", "name": "Claude Haiku 4.5 (latest)", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "display-name-must-be-exact",
+      "note": "models.dev names it 'Claude Haiku 4.5 (latest)'; a shorter label needs an overlay entry.",
+      "input": { "contributor": { "name": "Claude", "model": "Claude Haiku 4.5" } },
+      "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["unknownModel"] }
+    },
+    {
+      "id": "display-name-system-prefix-restored",
+      "note": "Concept Clusters stores 'Claude (Opus 5.5)'; retry as 'Claude Opus 5.5'.",
+      "input": { "contributor": "Claude (Opus 5.5)" },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5", "written": "Opus 5.5", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "display-name-also-picker-label",
+      "input": { "contributor": { "name": "Claude", "model": "Claude Opus 5" } },
+      "expect": { "model": { "id": "anthropic/claude-opus-5", "pickerLabel": "Claude Opus 5", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "display-name-before-overlay",
+      "input": { "contributor": "Cursor (Grok 4.6)" },
+      "expect": { "model": { "id": "xai/grok-4.6", "pickerLabel": "Cursor Grok 4.6", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "overlay-label",
+      "note": "models.dev writes 'GLM-5.3'; the picker label 'GLM 5.3' resolves through the overlay.",
+      "input": { "contributor": { "name": "ZCode", "model": "GLM 5.3" } },
+      "expect": { "model": { "id": "zai/glm-5.3", "name": "GLM-5.3", "maker": "zai", "makerLabel": "Z.AI", "pickerLabel": "GLM 5.3", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
+      "id": "overlay-label-short-form",
+      "note": "'Muse Code Spark 1.3' is not a models.dev name, so the overlay label resolves it.",
+      "input": { "contributor": { "name": "Muse Code", "model": "Spark 1.3" } },
+      "expect": { "model": { "id": "meta/muse-spark-1.3", "pickerLabel": "Spark 1.3", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
+      "id": "prefix-restored-name-before-overlay",
+      "note": "'Muse' + 'Spark 1.3' restores to the models.dev name 'Muse Spark 1.3', which wins over the overlay.",
+      "input": { "contributor": { "name": "Muse", "model": "Spark 1.3" } },
+      "expect": { "model": { "id": "meta/muse-spark-1.3", "pickerLabel": "Spark 1.3", "match": "modelName" }, "warnings": [] }
+    },
+    {
+      "id": "overlay-label-full-form",
+      "input": { "contributor": { "name": "Cursor", "model": "Cursor Grok 4.6" } },
+      "expect": { "model": { "id": "xai/grok-4.6", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
+      "id": "overlay-label-prefix-restored",
+      "input": { "contributor": "Codex (Codex 5.3)" },
+      "expect": { "model": { "id": "openai/gpt-5.3-codex", "name": "GPT-5.3 Codex", "pickerLabel": "Codex 5.3", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
+      "id": "overlay-local-exception",
+      "input": { "contributor": "Cursor (Composer 2.5)" },
+      "expect": { "model": { "id": null, "name": null, "maker": null, "pickerLabel": "Composer 2.5", "local": true, "written": "Composer 2.5", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
+      "id": "unknown-model",
+      "input": { "contributor": { "name": "Muse", "model": "Muse Spark 2.0" } },
+      "expect": { "model": { "id": null, "written": "Muse Spark 2.0", "match": "unresolved" }, "warnings": ["unknownModel"] }
+    },
+    {
+      "id": "unlisted-silences-warning",
+      "input": { "contributor": { "name": "Muse", "model": "Muse Spark 2.0", "unlisted": true } },
+      "expect": { "model": { "id": null, "written": "Muse Spark 2.0", "match": "unlisted" }, "warnings": [] }
+    },
+    {
+      "id": "unlisted-qualified-id",
+      "input": { "contributor": { "name": "Muse", "model": "meta/muse-spark-2.0", "unlisted": true } },
+      "expect": { "model": { "id": null, "match": "unlisted" }, "warnings": [] }
+    },
+    {
+      "id": "unlisted-ignored-when-listed",
+      "input": { "contributor": { "name": "Claude", "model": "claude-opus-5-5", "unlisted": true } },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5", "match": "modelId" }, "warnings": [] }
+    },
+    {
+      "id": "explicit-model-beats-tail",
+      "input": { "contributor": { "name": "Claude (Opus 5)", "model": "anthropic/claude-opus-5-5" } },
+      "expect": { "system": { "slug": "claude" }, "model": { "id": "anthropic/claude-opus-5-5", "written": "anthropic/claude-opus-5-5", "match": "providerId" }, "warnings": [] }
+    },
+    {
+      "id": "makers-outside-scheme-providers",
+      "note": "xai is a maker but not a generative-systems provider; the namespaces are separate.",
+      "input": { "contributor": { "name": "Cursor", "model": "xai/grok-4.7" } },
+      "expect": { "system": { "provider": "cursor" }, "model": { "id": "xai/grok-4.7", "maker": "xai", "makerLabel": "xAI", "match": "providerId" }, "warnings": [] }
+    }
+  ]
+}

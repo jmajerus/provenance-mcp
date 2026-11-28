@@ -126,17 +126,24 @@ Rules:
 
 The model comes from `model` or from the `(…)` tail. It is resolved in this order:
 
-1. An **exact qualified id**, `provider/id`.
+1. An **exact qualified id**, `provider/id`. A reseller-qualified id is kept as
+   written. An unknown qualified id does not fall through to later steps.
 2. A **bare id**, resolved to the model's **maker**, never a reseller. models.dev
    lists the same id under many providers, and the maker is the one on the
    maker list. A bare id with no maker entry warns and asks for the qualified form.
-3. A **models.dev display name**, case-insensitive, preferring the maker.
-4. An **overlay label**, from the central editor's model overlay. This is how
-   picker labels such as "Claude Opus 5" or "GPT-5.6 Sol", stored by Concept
-   Clusters, resolve to `provider/id` (decision (a), 2026-11-27). The mapping
-   runs both ways: the table also gives the picker label for an id.
+3. A **models.dev display name** of a maker row, case-insensitive. It is tried
+   as written, then with the system label prefixed, which restores CC's stored
+   short form: "Claude (Opus 5.5)" becomes "Claude Opus 5.5".
+4. An **overlay label**, from the central editor's model overlay, tried in the
+   same two forms. This is how picker labels such as "GLM 5.3" or
+   "Spark 1.3", stored by Concept Clusters, resolve to `provider/id` (decision (a),
+   2026-11-27). The mapping runs both ways: the table also gives the picker
+   label for an id.
 5. Otherwise the model is **unresolved**. It is kept exactly as written and
    warns, unless the entry sets `unlisted: true`.
+
+[conformance/README.md](../conformance/README.md) has the exact rules. The
+fixtures are normative.
 
 Records written by machines carry the normalized `provider/id`.
 
@@ -168,7 +175,9 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
   "model": {
     "id": "openai/gpt-6-sol", "name": "GPT-6 Sol",
     "maker": "openai", "makerLabel": "OpenAI",
-    "pickerLabel": "GPT-6 Sol",
+    "pickerLabel": null,
+    "local": false,
+    "written": "gpt-6-sol",
     "match": "modelId"
   },
   "warnings": []
@@ -176,10 +185,12 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
 ```
 
 - `system.match`: `label` \| `altLabel` \| `kindOverride` \| `unresolved`.
-  With `unresolved`, every other `system` field is null, and `kind` comes from
-  the override or defaults to `human`.
+  With `unresolved` or `kindOverride` and no system, every other `system`
+  field is null. An explicit `kind: "human"` always clears the system.
 - `model.match`: `providerId` \| `modelId` \| `modelName` \| `overlayLabel` \|
   `unlisted` \| `unresolved` \| `none`. `none` means no model was given.
+- `model.local` is `true` for a local overlay exception, which has `id: null`.
+- `model.written` is the model string as written.
 - `warnings` use stable codes:
   - `generativeTailUnknownName`
   - `bareIdNoMaker`
@@ -188,8 +199,9 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
   - `retiredSystem`
   - `providerNotContributor`
 
-  The validation codes (collaboration contradictions, author missing from
-  contributors) are defined in the fixtures.
+  The validation codes, such as `humanWithGenerative` or
+  `authorNotContributor`, are listed in
+  [conformance/README.md](../conformance/README.md).
 
 ## Credit templates
 
@@ -364,6 +376,10 @@ disagrees with a fixture, the fixture wins, and the prose gets fixed.
 | `stamp.json` | client identity from frames, Claude-family rule, unidentified contributor, `creditWorthy` gating | no (JS only) |
 
 iasp-build vendors every file except `stamp.json` and runs them in pytest.
+
+Fixture set 1 (2026-11-27) has every file except `stamp.json`. That file, and
+the Claude-family collapse and reasoning suffixes in credit lines, wait on
+open question 1.
 
 ## Following `generative-systems`
 
