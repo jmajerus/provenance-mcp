@@ -118,7 +118,8 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
 2. **If it contains `/`,** it is a qualified id and must exist exactly. If
    found, match `providerId`. A reseller-qualified id such as
    `azure/gpt-6-sol` is kept as written and has `maker: null`. If not found,
-   it does not fall through: the model is unresolved with `unknownModel`.
+   it does not fall through: the model is unresolved with `unknownModel`, or
+   has match `unlisted` with no warning when the contributor sets `unlisted: true`.
 3. **Bare id:** compare it with the id part of every row.
    - exactly one maker row has it: match `modelId`;
    - two or more maker rows have it: unresolved, `bareIdAmbiguous`;
@@ -132,7 +133,9 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the
    contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
 
-A model that resolves ignores `unlisted`. The model is resolved even when the
+A model that resolves ignores `unlisted`. So do `bareIdNoMaker` and
+`bareIdAmbiguous`: `unlisted` means models.dev doesn't have the model, while
+those warnings mean it does and the qualified form is needed. The model is resolved even when the
 system is not.
 
 Result fields:
