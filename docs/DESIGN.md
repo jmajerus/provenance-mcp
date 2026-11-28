@@ -199,6 +199,9 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
   - `unknownModel`
   - `retiredSystem`
   - `providerNotContributor`
+  - `modelMakerMismatch`: a `provider-bound` system credited with another
+    maker's model. It warns, never rejects; proxies make it possible, just
+    unusual (fixture set 3, 2026-11-28).
 
   The validation codes, such as `humanWithGenerative` or
   `authorNotContributor`, are listed in

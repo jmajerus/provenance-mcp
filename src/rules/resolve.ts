@@ -57,6 +57,10 @@ export function resolve(table: Table, contributor: Contributor): Resolution {
   if (system && system.status === 'retired') warnings.push('retiredSystem');
   const written = (typeof e.model === 'string' && e.model.trim()) ? e.model : tail;
   const model = resolveModel(table, written, system?.label ?? null, e.unlisted === true, warnings);
+  // A provider-bound system officially runs only its provider's models: warn (never reject) on another
+  // maker's model. Checked only when the provider is itself a models.dev maker and the model's maker is known.
+  if (system?.sets?.includes('provider-bound') && system.provider && table.makers.has(system.provider)
+      && model.maker && model.maker !== system.provider) warnings.push('modelMakerMismatch');
   return {
     kind,
     system: system

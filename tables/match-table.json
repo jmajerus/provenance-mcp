@@ -3,7 +3,7 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 726,
+   "version": 728,
    "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
   },
   "modelsDev": {
@@ -133,7 +133,8 @@
     }
    ],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -149,7 +150,8 @@
     }
    ],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -165,7 +167,8 @@
     }
    ],
    "sets": [
-    "agent-harnesses"
+    "agent-harnesses",
+    "provider-bound"
    ]
   },
   {
@@ -323,7 +326,8 @@
     }
    ],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -334,7 +338,8 @@
    "provider": "google",
    "links": [],
    "sets": [
-    "agent-harnesses"
+    "agent-harnesses",
+    "provider-bound"
    ]
   },
   {
@@ -354,7 +359,8 @@
     }
    ],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -415,7 +421,8 @@
     }
    ],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -426,7 +433,8 @@
    "provider": "meta",
    "links": [],
    "sets": [
-    "chat-assistants"
+    "chat-assistants",
+    "provider-bound"
    ]
   },
   {
@@ -437,7 +445,8 @@
    "provider": "meta",
    "links": [],
    "sets": [
-    "agent-harnesses"
+    "agent-harnesses",
+    "provider-bound"
    ]
   },
   {

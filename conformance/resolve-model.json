@@ -171,6 +171,29 @@
       "expect": { "system": { "slug": "claude" }, "model": { "id": "anthropic/claude-opus-5-5", "written": "anthropic/claude-opus-5-5", "match": "providerId" }, "warnings": [] }
     },
     {
+      "id": "provider-bound-other-maker-warns",
+      "note": "Gemini CLI is provider-bound to google; an Anthropic model resolves but warns (set 3).",
+      "input": { "contributor": "Gemini CLI (claude-opus-5-5)" },
+      "expect": { "system": { "slug": "gemini-cli" }, "model": { "id": "anthropic/claude-opus-5-5", "maker": "anthropic", "match": "modelId" }, "warnings": ["modelMakerMismatch"] }
+    },
+    {
+      "id": "provider-bound-own-maker-passes",
+      "input": { "contributor": "Claude Code (claude-opus-5-5)" },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5" }, "warnings": [] }
+    },
+    {
+      "id": "unbound-system-any-maker",
+      "note": "Cursor is not provider-bound: any maker's model is fine.",
+      "input": { "contributor": "Cursor (claude-opus-5-5)" },
+      "expect": { "model": { "id": "anthropic/claude-opus-5-5" }, "warnings": [] }
+    },
+    {
+      "id": "provider-bound-unknown-maker-not-judged",
+      "note": "A reseller-qualified id has no maker, so the check is skipped.",
+      "input": { "contributor": { "name": "Claude", "model": "azure/gpt-6-sol" } },
+      "expect": { "model": { "id": "azure/gpt-6-sol", "maker": null }, "warnings": [] }
+    },
+    {
       "id": "makers-outside-scheme-providers",
       "note": "xai is a maker but not a generative-systems provider; the namespaces are separate.",
       "input": { "contributor": { "name": "Cursor", "model": "xai/grok-4.7" } },

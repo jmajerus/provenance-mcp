@@ -72,6 +72,9 @@
           "uri": "http://www.wikidata.org/entity/Q115564437",
           "match": "exactMatch"
         }
+      ],
+      "sets": [
+        "provider-bound"
       ]
     },
     {
@@ -85,6 +88,9 @@
           "uri": "http://www.wikidata.org/entity/Q118876059",
           "match": "closeMatch"
         }
+      ],
+      "sets": [
+        "provider-bound"
       ]
     },
     {
@@ -98,6 +104,9 @@
           "uri": "http://www.wikidata.org/entity/Q138457287",
           "match": "exactMatch"
         }
+      ],
+      "sets": [
+        "provider-bound"
       ]
     },
     {
@@ -162,6 +171,9 @@
           "uri": "http://www.wikidata.org/entity/Q116698014",
           "match": "exactMatch"
         }
+      ],
+      "sets": [
+        "provider-bound"
       ]
     },
     {
@@ -170,7 +182,10 @@
       "altLabels": [],
       "status": "active",
       "provider": "google",
-      "links": []
+      "links": [],
+      "sets": [
+        "provider-bound"
+      ]
     },
     {
       "slug": "kilo-code",
@@ -191,7 +206,10 @@
       "altLabels": [],
       "status": "active",
       "provider": "meta",
-      "links": []
+      "links": [],
+      "sets": [
+        "provider-bound"
+      ]
     },
     {
       "slug": "muse-code",
@@ -199,7 +217,10 @@
       "altLabels": [],
       "status": "active",
       "provider": "meta",
-      "links": []
+      "links": [],
+      "sets": [
+        "provider-bound"
+      ]
     },
     {
       "slug": "zcode",
