@@ -429,14 +429,13 @@ sighting.
 - **Review,** in the central editor, or today with
   `POST /api/sightings/{key}/review`. Each sighting gets one of three outcomes:
   - **new system:** John adds it to `generative-systems` by hand;
-  - **same as an existing system:** propose the raw name as an alt label, e.g. `cursor-vscode` → Cursor;
+  - **same as an existing system** (`altLabel`): the raw name identifies
+    that system in provenance-mcp, e.g. `cursor-vscode` → Cursor. It is not
+    added to the vocabulary;
   - **ignore,** e.g. MCP Inspector or test scripts.
 
-  Review never creates provisional terms. Retired terms still match, so
+  Review never creates terms in the vocabulary. Retired terms still match, so
   retiring junk would not stop it matching.
-- **Proposals:** `POST /api/proposals` on terminology-mcp, or its MCP
-  `propose_term` tool. That works from the LAN today; over Cloudflare Access
-  it waits on service tokens.
 
 ## Central editor
 
