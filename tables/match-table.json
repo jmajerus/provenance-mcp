@@ -3,7 +3,7 @@
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
-   "version": 695,
+   "version": 703,
    "log": "b8e1db33-25fc-49ce-93dd-80d332647002"
   },
   "modelsDev": {
@@ -15,6 +15,11 @@
  },
  "providers": [
   {
+   "slug": "alibaba",
+   "label": "Alibaba Cloud",
+   "status": "active"
+  },
+  {
    "slug": "anthropic",
    "label": "Anthropic",
    "status": "active"
@@ -22,6 +27,11 @@
   {
    "slug": "cursor",
    "label": "Cursor",
+   "status": "active"
+  },
+  {
+   "slug": "deepseek",
+   "label": "DeepSeek",
    "status": "active"
   },
   {
@@ -135,6 +145,27 @@
    ]
   },
   {
+   "slug": "deepseek-harness",
+   "label": "DeepSeek Harness",
+   "altLabels": [],
+   "status": "active",
+   "provider": "deepseek",
+   "links": [
+    {
+     "uri": "https://deepseek.com/harness",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/deepseek-ai/deepseek-harness",
+     "match": "seeAlso"
+    },
+    {
+     "uri": "http://www.wikidata.org/entity/Q142093754",
+     "match": "exactMatch"
+    }
+   ]
+  },
+  {
    "slug": "gemini",
    "label": "Gemini",
    "altLabels": [],
@@ -183,6 +214,27 @@
    "status": "active",
    "provider": "meta",
    "links": []
+  },
+  {
+   "slug": "qwen-code",
+   "label": "Qwen Code",
+   "altLabels": [],
+   "status": "active",
+   "provider": "alibaba",
+   "links": [
+    {
+     "uri": "https://qwenlm.github.io/qwen-code-docs/en/users/overview",
+     "match": "homepage"
+    },
+    {
+     "uri": "https://github.com/QwenLM/qwen-code",
+     "match": "seeAlso"
+    },
+    {
+     "uri": "https://www.npmjs.com/package/@qwen-code/qwen-code",
+     "match": "seeAlso"
+    }
+   ]
   },
   {
    "slug": "zcode",
@@ -51381,6 +51433,19 @@
     "zcode"
    ],
    "namePattern": "^zcode\\b"
+  },
+  {
+   "system": "qwen-code",
+   "nameEquals": [
+    "qwen-code-mcp-client"
+   ],
+   "namePattern": "^qwen-cli-mcp-client(?:-.+)?$"
+  },
+  {
+   "system": "deepseek-harness",
+   "nameEquals": [
+    "dsh-mcp-client"
+   ]
   },
   {
    "system": "claude",

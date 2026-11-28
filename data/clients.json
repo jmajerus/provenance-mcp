@@ -93,6 +93,21 @@
       "namePattern": "^zcode\\b"
     },
     {
+      "system": "qwen-code",
+      "nameEquals": [
+        "qwen-code-mcp-client"
+      ],
+      "namePattern": "^qwen-cli-mcp-client(?:-.+)?$",
+      "note": "From Qwen Code's source (packages/core/src/tools/mcp-client.ts: qwen-cli-mcp-client-<serverName>; qwen-code-mcp-client on one discovery path), not yet observed live. Version is hard-coded 0.0.1."
+    },
+    {
+      "system": "deepseek-harness",
+      "nameEquals": [
+        "dsh-mcp-client"
+      ],
+      "note": "From DeepSeek Harness's source (packages/mcp/mcp-client/src/connection.ts), not yet observed live. Version is hard-coded 0.0.1. The npm package deepseek-cli is an unrelated third-party tool: never map it here."
+    },
+    {
       "system": "claude",
       "userAgentEquals": [
         "Claude-User"

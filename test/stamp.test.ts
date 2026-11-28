@@ -155,3 +155,12 @@ test('POST /api/stamp validates its input', async () => {
   assert.equal((await post({ app: 'x', creditWorthy: true, frame: {}, provenance: ['a'] })).status, 400);
   assert.equal((await post({ app: 'x', creditWorthy: true, frame: {}, modelForm: 'slug' })).status, 400);
 });
+
+test('Qwen Code and DeepSeek Harness client names (from their source)', () => {
+  assert.equal(identify(table, { clientInfo: { name: 'qwen-cli-mcp-client-corpus' } }).system, 'qwen-code');
+  assert.equal(identify(table, { clientInfo: { name: 'qwen-code-mcp-client' } }).system, 'qwen-code');
+  assert.equal(identify(table, { clientInfo: { name: 'dsh-mcp-client' } }).system, 'deepseek-harness');
+  assert.equal(identify(table, { clientInfo: { name: 'deepseek-cli' } }).system, null, 'deepseek-cli is an unrelated tool');
+  const r = stamp(table, { frame: { clientInfo: { name: 'dsh-mcp-client' } }, provenance: null, creditWorthy: true });
+  assert.deepEqual(r.provenance.contributors, ['DeepSeek Harness']);
+});
