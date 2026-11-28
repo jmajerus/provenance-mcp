@@ -47,6 +47,18 @@
       "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["bareIdAmbiguous"] }
     },
     {
+      "id": "display-name-two-makers",
+      "note": "A display name shared by two maker rows does not match; there is no overlay entry either.",
+      "input": { "contributor": { "name": "Codex", "model": "Fixture Shared One" } },
+      "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["unknownModel"] }
+    },
+    {
+      "id": "overlay-systems-do-not-restrict-matching",
+      "note": "'Cursor Grok 4.6' is scoped to cursor for pickers, but still resolves for another system.",
+      "input": { "contributor": { "name": "Codex", "model": "Cursor Grok 4.6" } },
+      "expect": { "model": { "id": "xai/grok-4.6", "match": "overlayLabel" }, "warnings": [] }
+    },
+    {
       "id": "bare-id-gives-picker-label",
       "note": "Reverse overlay mapping: Codex reports a slug, the table gives the picker label.",
       "input": { "contributor": { "name": "Codex", "model": "gpt-5.6-sol" } },

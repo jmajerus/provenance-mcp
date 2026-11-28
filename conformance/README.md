@@ -126,8 +126,10 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
    - only non-maker rows have it: unresolved, `bareIdNoMaker`.
 4. **Display name:** compare with the `name` of maker rows only, first as
    written, then as `"<system label> <model>"`. That second form restores
-   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match `modelName`.
+   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match
+   `modelName`. A name shared by two or more maker rows does not match at this step.
 5. **Overlay label:** compare with overlay labels in the same two forms.
+   An overlay entry's `systems` list scopes pickers only. It does not restrict matching.
    Match `overlayLabel`. A `local` overlay entry gives `id: null`,
    `local: true`, and `pickerLabel` set to the overlay label, with no warning.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the

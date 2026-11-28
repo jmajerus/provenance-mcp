@@ -1,0 +1,12 @@
+{
+  "note": "Canonical credit templates, owned by the central editor once it exists. Local override only when absolutely necessary, declared by name and logged (docs/DESIGN.md).",
+  "templates": {
+    "directed": "By {hosts}, with editorial direction by {author}",
+    "compact": "{hosts}; editor: {author}",
+    "draftedOnly": "Drafted with {hosts}",
+    "humanOnly": "By {author}",
+    "aiPrimary": "Drafted with {hosts}; edited by {author}"
+  },
+  "preferred": "directed",
+  "maxLength": 160
+}

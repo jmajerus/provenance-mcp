@@ -355,6 +355,31 @@ consumers vendor it or cache it for offline use.
   a qualified id and to detect a bare id that exists only under resellers.
 - **Versions:** consumers log `sources`, so every build or stamp records which
   vocabulary it matched against. `schema` changes only on a breaking change.
+- **`overlay[].systems`** scopes picker choices only. It does not restrict
+  matching. If it's missing, the entry applies to every system.
+
+### Where the table is published
+
+- **The production table** is committed at
+  [tables/match-table.json](../tables/match-table.json).
+  [scripts/build_match_table.py](../scripts/build_match_table.py) regenerates
+  it from:
+  - terminology-mcp's `/api/state`;
+  - a models.dev `api.json` download;
+  - [data/overlay.json](../data/overlay.json) and [data/credit.json](../data/credit.json).
+
+  The two data files hold the central editor's state until the editor exists.
+  The builder is standard-library Python for now, and moves into the shared
+  package later.
+- **Build-time consumers** such as iasp-build vendor the committed file at a
+  known commit.
+- **Runtime serving** for CC (an HTTP endpoint or a package artifact) is
+  still open question 4.
+- **Overlay revision 1** was seeded from CC's picker list. It has 36
+  mapped labels and 8 flagged local exceptions; four of the exceptions have
+  a candidate models.dev id noted, awaiting review. Where models.dev lists
+  both a moving alias and a dated snapshot, the overlay maps to the dated
+  snapshot.
 
 ## Conformance fixtures
 
