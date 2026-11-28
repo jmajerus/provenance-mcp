@@ -1,0 +1,425 @@
+# provenance-mcp: shared provenance design
+
+*Status, 2026-11-27: canonical design, agreed across terminology-mcp,
+Concept Clusters and iasp-build. Nothing is implemented in this repo yet.*
+
+This is the **normative** document for everything the apps share: the
+provenance shape, collaboration rules, contributor matching, credit
+templates, the match table, `resolve`, and the conformance fixtures. App
+documents describe only their own parts and point here:
+
+- Concept Clusters: `docs/PROVENANCE-STAMPS.md`, for stamping policy and write domains;
+- iasp-build: `docs/proposals/AI Disclosure.md`, for `ai-disclosure`, snapshot
+  vendoring, the Python port and the iasp-mcp transition.
+
+Background and history: [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md),
+[migration-from-concept-clusters.md](migration-from-concept-clusters.md), and
+iasp-build's original proposal, kept here as [AI Disclosure.md](AI%20Disclosure.md).
+Where this document and those differ, this document wins.
+
+## Principles
+
+1. **One contributor record per work.** A work has one `provenance` object
+   that names everyone who contributed, human or generative. Any new need
+   becomes a field on a contributor entry, never a new key or sidecar.
+2. **Two records, kept apart.** The document's `provenance` says *who*
+   contributed. The **assistance stamp**, an audit record, says *what happened*
+   at an invocation. The stamp never enters the document.
+3. **Stamped at the boundary, not by the agent.** A write-domain server
+   records provenance inside its own tool handlers. The agent never receives
+   or submits `provenance` and never calls a provenance tool. provenance-mcp
+   serves write servers and human reviewers, not authoring agents.
+4. **Reuse identifiers, don't maintain them.**
+   - Systems and providers come from terminology-mcp's `generative-systems` scheme.
+   - Models come from [models.dev](https://models.dev) vendor ids.
+   - Wikidata Q-ids are links, never keys.
+5. **Fail open, warn loudly.** An unknown name is human and an unknown model
+   is kept as written. Builds warn, and stamping never fails an authoring call.
+
+## Who does what
+
+| Component | Lives in | Role |
+|---|---|---|
+| `generative-systems` scheme | terminology-mcp | The single source for systems (depth 1) and providers (depth 0), edited in terminology-mcp's editor |
+| models.dev | external | Model ids, display names, makers |
+| Shared TS package | provenance-mcp | Matching, provenance normalisation and validation, collaboration, credit rendering, client identity and stamp core |
+| Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
+| Match table | provenance-mcp, published | Versioned JSON built from the scheme, the models.dev snapshot, the overlay and the templates |
+| Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
+| Sightings queue, check-ins | provenance-mcp service | Unknown MCP client names from the portal and from forwarded stamps |
+| Python port | iasp-build | Build-time subset only. It vendors the table and fixtures, and a CI drift check compares them with ours |
+| Stamp policy and audit | each write server | What earns credit and which write domains exist. The audit table is the app's own system of record |
+
+## The `provenance` object
+
+```yaml
+provenance:
+  collaboration: humanPrimary
+  contributors:
+    - "John Majerus"
+    - { name: "Claude", model: "anthropic/claude-opus-5-5" }
+    - "Codex (gpt-6-sol)"
+    - { name: "Cursor", model: "xai/grok-4.7" }
+    - { name: "NewTool", kind: generative }
+    - { name: "Muse", model: "Muse Spark 2.0", unlisted: true }
+  reviewedBy: "Jane Editor"
+```
+
+| Field | Meaning |
+|---|---|
+| `collaboration` | `human` \| `humanPrimary` \| `aiPrimary` \| `ai`. Optional; inferred when missing. |
+| `contributors` | Ordered list. Each entry is a bare name or `{name, model?, reasoning?, kind?, unlisted?}`. Humans and systems mix freely. |
+| `contributors[].model` | Preferably a qualified models.dev id (`anthropic/claude-opus-5-5`). A bare id, a models.dev display name or an overlay label is accepted and resolved, as described under "Matching". |
+| `contributors[].reasoning` | Reasoning level, when observed or recorded |
+| `contributors[].kind` | `human` \| `generative`. It overrides the derived kind. |
+| `contributors[].unlisted` | `true` when the model is known to be missing from models.dev. It silences the warning. |
+| `reviewedBy` | A human credit. It is not a contributor. |
+
+Kind is **derived, not stored**:
+
+- an explicit `kind` wins;
+- otherwise, a name that matches a system is `generative`;
+- otherwise the contributor is `human`.
+
+The compact stored form omits anything derivable, such as kind and provider.
+
+### Collaboration
+
+**Validation** rejects:
+
+- `human` with a generative contributor;
+- `ai` with a human contributor;
+- `humanPrimary` or `aiPrimary` without at least one contributor of each kind.
+
+**Inference**, when `collaboration` is missing:
+
+- humans only → `human`;
+- generative only → `ai`;
+- a mix → `mixedDefault`, a **parameter** of the implementation. It is
+  `humanPrimary` in manuscripts (iasp-build, iasp-mcp) and `aiPrimary` in
+  Concept Clusters, whose documents start as agent drafts. The fixtures test
+  both values; they do not fork per app.
+
+## Matching
+
+Implementations match against the **match table**, never against the live
+services.
+
+### Contributor name → system
+
+Match case-insensitively, after trimming:
+
+1. The full name equals a system's `label` or one of its `altLabels`.
+2. Otherwise the name has the form `<label or altLabel> (<model>)`. The
+   system matches, and `<model>` is resolved as a model.
+
+Rules:
+
+- **Only depth-1 terms (systems) match.** Providers never match, so a contributor named "Anthropic" stays human.
+- **Retired systems still match.** The match set includes them, and `status` is reported.
+- **Renames keep the old label as an alt label,** so stored credits keep matching.
+- Slugs are unique only within a depth. `cursor` and `kilo-code` are both a provider and a system.
+- A trailing `(…)` on a name that matches no system yields
+  `unresolved` with a warning. The name looks generative but isn't known.
+
+### Model → models.dev id
+
+The model comes from `model` or from the `(…)` tail. It is resolved in this order:
+
+1. An **exact qualified id**, `provider/id`.
+2. A **bare id**, resolved to the model's **maker**, never a reseller. models.dev
+   lists the same id under many providers, and the maker is the one on the
+   maker list. A bare id with no maker entry warns and asks for the qualified form.
+3. A **models.dev display name**, case-insensitive, preferring the maker.
+4. An **overlay label**, from the central editor's model overlay. This is how
+   picker labels such as "Claude Opus 5" or "GPT-5.6 Sol", stored by Concept
+   Clusters, resolve to `provider/id` (decision (a), 2026-11-27). The mapping
+   runs both ways: the table also gives the picker label for an id.
+5. Otherwise the model is **unresolved**. It is kept exactly as written and
+   warns, unless the entry sets `unlisted: true`.
+
+Records written by machines carry the normalized `provider/id`.
+
+### Two provider namespaces
+
+The table carries two lists, with **no implied mapping between them**:
+
+- `generative-systems` provider slugs (depth 0): anthropic, openai, google,
+  microsoft, meta, z-ai, cursor, kilo-code;
+- models.dev **maker** ids: anthropic, openai, google, xai, meta, zai,
+  moonshotai, deepseek.
+
+They differ (for example `z-ai` vs `zai`) and overlap only partly. If anything ever
+needs to join them, an explicit crosswalk is added to the table, with fixtures.
+
+## `resolve`
+
+`resolve(name, model?)` returns a result for every input. It never returns null.
+
+```json
+{
+  "input": { "name": "Codex (gpt-6-sol)", "model": null },
+  "kind": "generative",
+  "system": {
+    "slug": "codex", "label": "Codex", "status": "active",
+    "provider": "openai", "providerLabel": "OpenAI",
+    "match": "label"
+  },
+  "model": {
+    "id": "openai/gpt-6-sol", "name": "GPT-6 Sol",
+    "maker": "openai", "makerLabel": "OpenAI",
+    "pickerLabel": "GPT-6 Sol",
+    "match": "modelId"
+  },
+  "warnings": []
+}
+```
+
+- `system.match`: `label` \| `altLabel` \| `kindOverride` \| `unresolved`.
+  With `unresolved`, every other `system` field is null, and `kind` comes from
+  the override or defaults to `human`.
+- `model.match`: `providerId` \| `modelId` \| `modelName` \| `overlayLabel` \|
+  `unlisted` \| `unresolved` \| `none`. `none` means no model was given.
+- `warnings` use stable codes:
+  - `generativeTailUnknownName`
+  - `bareIdNoMaker`
+  - `bareIdAmbiguous`
+  - `unknownModel`
+  - `retiredSystem`
+  - `providerNotContributor`
+
+  The validation codes (collaboration contradictions, author missing from
+  contributors) are defined in the fixtures.
+
+## Credit templates
+
+Credit templates are **canonical and normative**. The central editor owns
+them, and they ship in the match table.
+
+| Id | Template |
+|---|---|
+| `directed` | `By {hosts}, with editorial direction by {author}` |
+| `compact` | `{hosts}; editor: {author}` |
+| `draftedOnly` | `Drafted with {hosts}` |
+| `humanOnly` | `By {author}` |
+| `aiPrimary` | `Drafted with {hosts}; edited by {author}` (hard-coded in CC today, promoted to a template here) |
+
+- `preferred` sets the template for a mixed byline. Today it is `directed`.
+  `maxLength` is 160.
+- When a credit line is too long, the `; reviewed by {reviewer}` suffix is
+  dropped first. If the line is still too long, there is no line.
+- The canonical rendering rules, including how lists are joined, are the
+  `renderProvenanceL1` fixtures.
+- **Local override only when absolutely necessary.** An app may override a
+  template only by declaring it by name in its own config. The override is
+  logged at build or stamp time and is never silent.
+- **Parse rules are not shared.** Templates write new bylines. Parse rules
+  read bylines already stored, so they belong to each app that has stored
+  bylines, and they are frozen. When a canonical template's wording changes,
+  such an app adds a parse rule for the old wording and never edits an
+  existing one. Concept Clusters keeps its ordered accept list locally,
+  including the parse-only `legacyAssist` and `assistedBy` rules.
+- **Per app:** `defaultAuthorName`, `exampleHost`, `exampleAuthor`.
+
+## Stamping (MCP write servers only)
+
+This applies only where an MCP frame exists. Manuscript builds have no frame
+and match only the names that authors write.
+
+- **Client identity** is read from the frame, in this order:
+  1. `clientInfo`: first the per-request envelope key
+     `io.modelcontextprotocol/clientInfo`, then initialize `clientInfo`.
+     Matching uses its name and title.
+  2. Request `_meta`, for example Copilot's `vscode.*` keys.
+  3. The HTTP user-agent.
+- Model and reasoning hints are **observations, not attestations**, and an
+  observed model beats a self-declared one.
+- **Stamp core:** the package exports one function. It takes the frame, the
+  document's provenance, and a **precomputed `creditWorthy` boolean**, and
+  returns the updated provenance plus a stamp record. Each app computes
+  `creditWorthy` with its own policy.
+- **Claude-family rule:** claude.ai web reports itself as `claude-code`, so
+  automatic stamping credits **Claude**, and only an editor upgrades it to
+  Claude Code. The scheme keeps both systems. A *written* "Claude Code"
+  always matches `claude-code`.
+- **Unidentified client:** a credit-worthy write from an unrecognised client
+  adds the unnamed contributor `generative assistance`, which renders as
+  "Drafted with generative assistance". It is added only when no generative
+  contributor is on record. It is never a system in the table, and it is
+  dropped from the credit line once a named system is credited.
+- **Forwarding:** the app persists the stamp in its own audit, then forwards
+  it to provenance-mcp, fire-and-forget. Unidentified records become
+  sightings. Forwarding other records is optional and gives a cross-app view;
+  provenance-mcp is not the system of record. A failed forward never fails
+  the authoring call.
+
+## Sightings and check-ins
+
+- **Sources:**
+  - the MCP Portal checks in client names it doesn't know (it checks its own copy of the table first);
+  - forwarded stamps for unidentified clients.
+- **Stored data:** client name and version only, never user or session data.
+- **Queue entry:** normalised name, raw names seen, versions seen, first and
+  last seen, connection count. Repeat sightings merge by normalised name, and
+  intake is rate-limited.
+- **Review,** in the central editor. Each sighting gets one of three outcomes:
+  - **new system:** propose it to `generative-systems`;
+  - **same as an existing system:** propose the raw name as an alt label, e.g. `cursor-vscode` → Cursor;
+  - **ignore,** e.g. MCP Inspector or test scripts.
+
+  Review never creates provisional terms. Retired terms still match, so
+  retiring junk would not stop it matching.
+- **Proposals:** `POST /api/proposals` on terminology-mcp, or its MCP
+  `propose_term` tool. That works from the LAN today; over Cloudflare Access
+  it waits on service tokens.
+
+## Central editor
+
+It edits:
+
+- **The model overlay,** curated on top of models.dev. Each entry is a picker
+  label that references a models.dev `provider/id`, or is explicitly flagged
+  as a local exception for a model models.dev lacks, such as "Composer 2.5".
+  Exceptions are reviewed for retirement once models.dev lists the model.
+  Entries can be scoped to the systems whose pickers offer them.
+- **Credit templates,** as above.
+- **Sightings review,** as above.
+
+It does not edit systems or providers; terminology-mcp's editor does.
+It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
+list, and the `modelSuggestions` freeze kind.
+
+## Match table, schema 1
+
+The match table is a single JSON file. It is published by provenance-mcp, and
+consumers vendor it or cache it for offline use.
+
+```json
+{
+  "schema": 1,
+  "generated": "2026-11-27T00:00:00Z",
+  "sources": {
+    "generativeSystems": { "version": 695, "log": "b8e1db33-…" },
+    "modelsDev": { "snapshot": "2026-11-27" },
+    "overlay": { "revision": 1 }
+  },
+  "providers": [
+    { "slug": "anthropic", "label": "Anthropic", "status": "active" }
+  ],
+  "systems": [
+    {
+      "slug": "claude-code", "label": "Claude Code", "altLabels": [],
+      "status": "active", "provider": "anthropic",
+      "links": [{ "uri": "http://www.wikidata.org/entity/Q138457287", "match": "exactMatch" }]
+    }
+  ],
+  "makers": [
+    { "id": "anthropic", "label": "Anthropic" }
+  ],
+  "models": [
+    {
+      "id": "anthropic/claude-opus-5-5", "provider": "anthropic",
+      "name": "Claude Opus 5.5", "family": "claude-opus",
+      "released": "2026-…", "status": null
+    }
+  ],
+  "overlay": [
+    { "label": "Claude Opus 5", "model": "anthropic/claude-opus-5", "systems": ["claude", "claude-code"] },
+    { "label": "Composer 2.5", "model": null, "local": true, "systems": ["cursor"] }
+  ],
+  "credit": {
+    "templates": { "directed": "…", "compact": "…", "draftedOnly": "…", "humanOnly": "…", "aiPrimary": "…" },
+    "preferred": "directed",
+    "maxLength": 160
+  }
+}
+```
+
+- **`systems`** holds depth-1 terms, retired ones included. **`providers`**
+  holds depth-0 terms. `links` may carry the SKOS match kinds plus `homepage`
+  and `seeAlso`.
+- **`models`** is trimmed from models.dev. Makers keep their full rows, and
+  other providers keep `id`, `provider` and `name`, which is enough to validate
+  a qualified id and to detect a bare id that exists only under resellers.
+- **Versions:** consumers log `sources`, so every build or stamp records which
+  vocabulary it matched against. `schema` changes only on a breaking change.
+
+## Conformance fixtures
+
+The fixtures live in `conformance/`. **They are normative**: if the prose here
+disagrees with a fixture, the fixture wins, and the prose gets fixed.
+
+- `conformance/table.json`: a frozen match table used only by the fixtures,
+  so cases don't move when the live vocabulary does.
+- One file per area, each holding
+  `{ "area": "…", "cases": [{ "id", "input", "params"?, "expect" }] }`:
+
+| File | Covers | Python port |
+|---|---|---|
+| `match-system.json` | label, alt label, case, the `(model…)` tail, retired terms, providers never matching, unknown name with tail | yes |
+| `resolve-model.json` | qualified id, bare id → maker not reseller, bare id with no maker, display name, overlay label both ways, unknown, `unlisted` | yes |
+| `kind.json` | derived kind, explicit `kind` override | yes |
+| `collaboration.json` | `inferCollaboration` with both `mixedDefault` values; `validateAuthoringProvenance` contradictions | yes |
+| `credit-line.json` | `renderProvenanceL1` for every mode, list joining, `reviewedBy`, `maxLength` truncation, unnamed contributor suppression | yes |
+| `stamp.json` | client identity from frames, Claude-family rule, unidentified contributor, `creditWorthy` gating | no (JS only) |
+
+iasp-build vendors every file except `stamp.json` and runs them in pytest.
+
+## Following `generative-systems`
+
+provenance-mcp subscribes to terminology-mcp as `provenance-mcp`:
+
+- bootstrap from `/api/state?scheme=generative-systems`;
+- on each tick, fetch `/api/changes?since=N&scheme=generative-systems`;
+- report progress to `/api/subscribers/provenance-mcp/progress`;
+- resnapshot when the `log` id changes.
+
+A new table is generated when the scheme, the models.dev snapshot or the
+overlay changes. Details are in
+[handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md).
+
+## Out of scope here
+
+- App policy: what earns credit, write domains, audit storage.
+- Document editors, such as CC's `apply*` functions and lesson bylines.
+- `ai-disclosure`: statement, placement, technical note (iasp-build).
+- Phase 3 `roles` and `extent`. These are deferred; when they arrive they are
+  optional contributor fields defined here.
+
+## Decisions
+
+| Date | Decision |
+|---|---|
+| 2026-11-25 | Models are models.dev vendor ids. We keep no model vocabulary. Bare ids and display names resolve to the maker. |
+| 2026-11-27 | `generative-systems` is the single source for systems and providers. `generative-models` was soft-deleted at version 677. |
+| 2026-11-27 | provenance-mcp owns check-ins, sightings, `resolve` and the shared stamp core. Agents never call provenance tools. |
+| 2026-11-27 | The shared package is TypeScript, published here as data plus fixtures. The Python port lives in iasp-build, not on PyPI. |
+| 2026-11-27 | Keep the Claude-family rule for stamping. The scheme keeps both `claude` and `claude-code`. |
+| 2026-11-27 | The central editor in provenance-mcp holds the model overlay, credit templates and sightings review. |
+| 2026-11-27 | Credit templates are canonical. Local override only when absolutely necessary, explicit and logged. Parse rules stay app-local and frozen. |
+| 2026-11-27 | (a): the match table maps overlay labels ↔ models.dev ids both ways, so CC's stored picker labels need no migration. |
+| 2026-11-27 | provenance-mcp's design doc is canonical for everything shared. iasp-build's copy shrinks to its own parts. |
+
+## Open questions
+
+1. **System families.** CC's hosts carry a `family` (`claude-code` → `claude`,
+   `codex` → `chatgpt`, `gemini-cli` → `gemini`), which the Claude-family rule
+   and possibly other collapses use. `generative-systems` doesn't model it.
+   Options:
+   - a `skos:related`-style relation in the scheme, asked of terminology-mcp;
+   - a field in the overlay;
+   - a constant in the package.
+2. **The " AI" / " CLI" tail.** The scheme description says CC also accepts a
+   bare " AI" or " CLI" tail after an exact match fails. Should that become a
+   canonical rule, with fixtures, or stay CC-only? Today "Gemini CLI" exists
+   as its own label, so the tail rule is a fallback for names such as
+   "Copilot CLI".
+3. **Microsoft Copilot.** Wikidata discovery found Microsoft Copilot
+   (Q116793893) and Copilot for Microsoft 365. Our `copilot` system is GitHub
+   Copilot. Should either be added to the scheme? That's John's call, via
+   terminology-mcp.
+4. **Where the match table is served** for runtime consumers such as CC:
+   an HTTP endpoint on provenance-mcp, or published as a package artifact. CC
+   also needs an offline copy either way.
+5. **Implementation stack** for the provenance-mcp service: storage for the
+   queue and overlay, hosting (Cloudflare Worker vs LAN), and the auth model for the editor.
