@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { createMcpServer } from './mcp.js';
-import { REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
+import { OfferConflict, REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
   type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
@@ -22,6 +22,7 @@ import { bylineName, renderCreditLine } from './rules/credit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { suggestFromProbe, validateClientRule } from './client-rules.js';
+import { isOffered, servedSystems, suggestOffers, unoffered, type Curated, type OfferEntry } from './offers.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -409,6 +410,14 @@ export function createApp(options: AppOptions) {
     const unknown = systems.filter(x => !t.systemsBySlug.has(x));
     if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
     const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
+    if (systems.length) {
+      // A system-specific entry must still reach some picker: its systems may all be curated without it.
+      const curated = await store.listCurated();
+      const probe: OfferEntry = { id: id ?? -1, label, model: input.model, systems };
+      if (unoffered([probe], curated, t.t.systems.map(x => x.slug)).length) {
+        throw new HttpError(409, `No picker would offer "${label}": ${systems.join(', ')} ${systems.length > 1 ? 'are' : 'is'} curated without it. Tick it in By system, or name an open system.`);
+      }
+    }
     let entry;
     try { entry = await store.saveOverlay(input, id); } catch (error) {
       if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
@@ -416,6 +425,47 @@ export function createApp(options: AppOptions) {
     }
     await options.follower?.rebuildTable();
     return send(res, id === undefined ? 201 : 200, { entry, revision: await store.overlayRevision() });
+  }
+
+  /** What one system's picker offers: its mode, the offered entry ids, and a suggested list for curating. */
+  async function offersFor(slug: string) {
+    const t = table.current().table;
+    const system = t.systemsBySlug.get(slug);
+    if (!system) throw new HttpError(404, 'No such system.');
+    const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
+    return {
+      system: { slug, label: system.label, provider: system.provider, sets: system.sets ?? [],
+        makerLabel: system.provider ? t.makers.get(system.provider) ?? null : null },
+      mode: curated.has(slug) ? 'curated' : 'open',
+      offered: entries.filter(e => isOffered(slug, e, curated)).map(e => e.id),
+      suggested: suggestOffers(t, slug, entries),
+    };
+  }
+
+  async function setOffers(slug: string, req: IncomingMessage, res: ServerResponse) {
+    const t = table.current().table;
+    if (!t.systemsBySlug.has(slug)) throw new HttpError(404, 'No such system.');
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const mode = body?.mode;
+    if (mode !== 'open' && mode !== 'curated') throw new HttpError(400, 'mode must be "open" or "curated".');
+    const ids = body?.entries;
+    if (!Array.isArray(ids) || ids.some(x => !Number.isInteger(x))) throw new HttpError(400, 'entries must be a list of overlay entry ids.');
+    const slugs = t.t.systems.map(x => x.slug);
+    try {
+      await store.setOffers(slug, mode, [...new Set(ids as number[])], (entries: OfferEntry[], curated: Curated) => {
+        const orphans = unoffered(entries, curated, slugs);
+        if (orphans.length) {
+          throw new HttpError(409, `No picker would offer ${orphans.map(e => '"' + e.label + '"').join(', ')}. Keep ${orphans.length > 1 ? 'them' : 'it'} here, offer ${orphans.length > 1 ? 'them' : 'it'} elsewhere first, or delete ${orphans.length > 1 ? 'them' : 'it'}.`);
+        }
+      });
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      if (error instanceof OfferConflict) throw new HttpError(409, error.message);
+      if (/unknown overlay entries/.test(String(error))) throw new HttpError(400, (error as Error).message);
+      throw error;
+    }
+    await options.follower?.rebuildTable();
+    return send(res, 200, { ...(await offersFor(slug)), revision: await store.overlayRevision() });
   }
 
   /** Add (no id) or edit a client rule, optionally moving it. The served table is rebuilt and sightings reclassified. */
@@ -467,8 +517,16 @@ export function createApp(options: AppOptions) {
       return void res.end(ADMIN_PAGE);
     }
     if (path === '/api/overlay' && req.method === 'GET') {
-      return send(res, 200, { revision: await store.overlayRevision(), entries: await store.listOverlay() });
+      const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
+      const slugs = table.current().table.t.systems.map(x => x.slug);
+      return send(res, 200, { revision: await store.overlayRevision(),
+        curated: Object.fromEntries([...curated].map(([k, v]) => [k, [...v]])),
+        // offeredTo: the systems whose pickers offer the entry, or null for every system.
+        entries: entries.map(e => { const to = servedSystems(e, curated, slugs); return { ...e, offeredTo: to.length ? to : null }; }) });
     }
+    const offers = /^\/api\/offers\/([a-z0-9-]+)$/.exec(path);
+    if (offers && req.method === 'GET') return send(res, 200, await offersFor(offers[1]));
+    if (offers && req.method === 'PUT') return setOffers(offers[1], req, res);
     if (path === '/api/overlay/export' && req.method === 'GET') {
       return send(res, 200, {
         revision: await store.overlayRevision(),
@@ -476,6 +534,12 @@ export function createApp(options: AppOptions) {
         note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems apply to every system.',
         entries: (await store.listOverlay()).map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
           ...(e.systems.length ? { systems: e.systems } : {}), ...(e.note ? { note: e.note } : {}) })),
+        ...await (async () => {
+          const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
+          if (!curated.size) return {};
+          const labels = new Map(entries.map(e => [e.id, e.label]));
+          return { curated: Object.fromEntries([...curated].map(([k, v]) => [k, entries.filter(e => v.has(e.id)).map(e => labels.get(e.id)!)])) };
+        })(),
       }, { 'content-disposition': 'attachment; filename="overlay.json"' });
     }
     if (path === '/api/overlay' && req.method === 'POST') return saveOverlay(req, res);
@@ -499,7 +563,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/systems' && req.method === 'GET') {
       const t = table.current().table;
       return send(res, 200, { systems: t.t.systems.map(x => ({ slug: x.slug, label: x.label, status: x.status, provider: x.provider, sets: x.sets ?? [] })),
-        providers: t.t.providers, sources: t.t.sources });
+        providers: t.t.providers, makers: t.t.makers, sources: t.t.sources });
     }
     if (path === '/mcp') return handleMcp(req, res);
     if (path === '/api/match-table' && req.method === 'GET') {

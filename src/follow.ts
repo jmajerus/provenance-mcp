@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { ClientFingerprint, MatchTable } from './rules/table.js';
 import type { Store } from './store.js';
+import { servedSystems } from './offers.js';
 
 /**
  * Follows generative-systems on terminology-mcp as subscriber `provenance-mcp` (terminology-mcp
@@ -101,10 +102,15 @@ export class Follower {
           sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
       : base;
     // The model overlay is owned by the admin page once seeded: it replaces the committed table's overlay.
+    // Each entry's systems are derived from what every system offers (src/offers.ts).
     if (await this.opts.store.overlaySeeded()) {
+      const curated = await this.opts.store.listCurated();
+      const slugs = table.systems.map(x => x.slug);
       table = { ...table,
-        overlay: (await this.opts.store.listOverlay()).map(e => ({ label: e.label, model: e.model,
-          ...(e.local ? { local: true } : {}), ...(e.systems.length ? { systems: e.systems } : {}) })),
+        overlay: (await this.opts.store.listOverlay()).map(e => {
+          const systems = servedSystems(e, curated, slugs);
+          return { label: e.label, model: e.model, ...(e.local ? { local: true } : {}), ...(systems.length ? { systems } : {}) };
+        }),
         sources: { ...table.sources, overlay: { revision: await this.opts.store.overlayRevision(), source: 'service' } } };
     }
     // Client rules likewise, once seeded from data/clients.json. Infrastructure rules stay in the committed table.

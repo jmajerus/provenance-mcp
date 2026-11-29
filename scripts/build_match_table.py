@@ -79,6 +79,22 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
     ids = {m["id"] for m in models}
 
     system_slugs = {s["slug"] for s in systems}
+    # Curated systems offer exactly their listed entries; open ones offer general entries and those naming
+    # them. Each entry's served systems are derived from that, as in src/offers.ts.
+    curated = {k: {label.strip().lower() for label in v} for k, v in overlay.get("curated", {}).items()}
+    unknown_curated = set(curated) - system_slugs
+    if unknown_curated:
+        raise SystemExit(f"overlay curated: unknown systems {sorted(unknown_curated)}")
+    slug_order = [s["slug"] for s in systems]
+
+    def served_systems(e):
+        own = e.get("systems", [])
+        key = e["label"].strip().lower()
+        to = [s for s in slug_order if (key in curated[s] if s in curated else (not own or s in own))]
+        if not to:
+            raise SystemExit(f"overlay {e['label']!r}: no system offers it")
+        return [] if not own and len(to) == len(slug_order) else to
+
     out_overlay = []
     for e in overlay["entries"]:
         if e.get("model") and e["model"] not in ids:
@@ -91,8 +107,9 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         item = {"label": e["label"], "model": e.get("model")}
         if e.get("local"):
             item["local"] = True
-        if e.get("systems"):
-            item["systems"] = e["systems"]
+        served = served_systems(e)
+        if served:
+            item["systems"] = served
         out_overlay.append(item)
 
     return {

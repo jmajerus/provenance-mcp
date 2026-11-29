@@ -20,7 +20,8 @@ applications don't stamp.
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded once from data/overlay.json). Edits take effect at once in the served table. |
-| `GET /api/overlay/export` | The overlay as an overlay.json file, for committing back to the repo. |
+| `GET /api/overlay/export` | The overlay as an overlay.json file, with curated systems' lists (`curated`), for committing back to the repo. |
+| `GET /api/offers/{system}`, `PUT /api/offers/{system}` | What one system's picker offers: `{mode: "open" \| "curated", entries: [overlay ids]}`. GET adds a `suggested` list for curating. |
 | `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
 | `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
@@ -136,6 +137,17 @@ through the server's Access hostname.
 - **Models** edits the model overlay. A picker label maps to a models.dev
   id; search by id or name. A model models.dev doesn't list yet is a flagged
   local exception. Changes take effect at once.
+  - *By model* edits entries. "Only for systems" makes an entry
+    system-specific, such as Composer for Cursor.
+  - *By system* picks a system and ticks the entries its picker offers. An
+    **open** system (the default) offers every general entry plus the
+    system-specific ones ticked for it. A **curated** system offers exactly
+    the ticked entries; entries added later aren't offered to it until
+    ticked. *Suggest* ticks the entries whose model the system's provider
+    makes, plus local entries named like them.
+  - A change that would leave an entry offered by no system is refused: the
+    served table can't express "nowhere", because an empty `systems` list
+    means every system.
 - **Sightings** reviews client names and proposes new systems.
 - **Probes** shows calibration records paired with their check-ins, and
   drafts rules from them.
