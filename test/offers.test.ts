@@ -11,7 +11,7 @@ import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
 import { Follower } from '../src/follow.js';
 import { Table, type MatchTable } from '../src/rules/table.js';
-import { servedSystems, suggestOffers, type OfferEntry } from '../src/offers.js';
+import { matchOfferImport, servedSystems, suggestOffers, type OfferEntry } from '../src/offers.js';
 
 const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
 type SeedEntry = { label: string; model: string | null; local?: boolean; localModel?: string; systems?: string[]; note?: string };
@@ -40,6 +40,36 @@ const served = () => new Map(((JSON.parse(readFileSync(runtimeTablePath, 'utf8')
 const ids = async () => new Map((await store.listOverlay()).map(e => [e.label, e.id]));
 type Offers = { mode: string; offered: number[]; suggested: number[] | null; system: { makerLabel: string | null } };
 const offers = async (slug: string) => await (await call('GET', `/api/offers/${slug}`)).json() as Offers;
+
+test('a copied model list matches labels and ids, and leaves unknown names unmatched', () => {
+  const entries = [
+    { id: 1, label: 'Grok 4.5', model: 'xai/grok-4.5' },
+    { id: 2, label: 'Cursor Grok 4.5', model: 'xai/grok-4.5' },
+    { id: 3, label: 'Codex 5.3', model: 'openai/gpt-5.3-codex' },
+    { id: 4, label: 'Claude Opus 5', model: 'anthropic/claude-opus-5' },
+    { id: 5, label: 'Claude Opus 5.5', model: 'anthropic/claude-opus-5-5' },
+    { id: 6, label: 'Claude Haiku 4.5', model: 'anthropic/claude-haiku-4-5' },
+    { id: 7, label: 'Claude Opus 4.8', model: 'anthropic/claude-opus-4-8' },
+  ];
+  const text = [
+    'Grok 4.5',
+    'GPT-5.3-Codex',
+    'openai/gpt-5.3-codex',
+    'Claude Opus 5',
+    'Claude Opus 4.8 (fast mode) (preview)',
+    '- Claude Haiku 4.5',
+    'Claude Haiku 4.5\tAnthropic\tGA',
+    'Claude Opus 5.5, Claude Opus 4.8',
+    '',
+    'MAI Code 2',
+  ].join('\n');
+  const result = matchOfferImport(text, entries);
+  assert.deepEqual(result.matched.map(hit => hit.label), [
+    'Grok 4.5', 'Codex 5.3', 'Codex 5.3', 'Claude Opus 5', 'Claude Haiku 4.5', 'Claude Haiku 4.5',
+    'Claude Opus 5.5', 'Claude Opus 4.8',
+  ]);
+  assert.deepEqual(result.unmatched, ['Claude Opus 4.8 (fast mode) (preview)', 'MAI Code 2']);
+});
 
 test('only explicit model assignments or curated lists produce picker offers', () => {
   const alias: OfferEntry = { id: 1, label: 'Alias', model: null, systems: [] };
@@ -121,6 +151,17 @@ test('saving an unscoped alias does not offer it to any picker', async () => {
   assert.equal(served().has('Private model alias'), false);
   const { entries } = await (await call('GET', '/api/overlay')).json() as { entries: { label: string; offeredTo: string[] }[] };
   assert.deepEqual(entries.find(e => e.label === 'Private model alias')?.offeredTo, []);
+});
+
+test('an imported list matches catalog entries and does not save them', async () => {
+  const empty = await call('POST', '/api/offers/match', { text: '   ' });
+  assert.equal(empty.status, 400);
+  const res = await call('POST', '/api/offers/match', { text: 'Claude Haiku 4.5\nGPT-5.3-Codex\nNot a model\n' });
+  assert.equal(res.status, 200);
+  const body = await res.json() as { matched: { label: string }[]; unmatched: string[] };
+  assert.deepEqual(body.matched.map(hit => hit.label), ['Claude Haiku 4.5', 'Codex 5.3']);
+  assert.deepEqual(body.unmatched, ['Not a model']);
+  assert.equal((await offers('copilot')).offered.length, 0);
 });
 
 test('offers input is validated', async () => {

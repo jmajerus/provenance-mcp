@@ -40,6 +40,7 @@ test('the admin page is served with a strict content security policy', async () 
   assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
   const page = await res.text();
   assert.match(page, /provenance-mcp admin/);
+  assert.match(page, /id="offer-import"/);
   assert.doesNotThrow(() => new Script(page.split('<script>')[1].split('</script>')[0]));
 });
 

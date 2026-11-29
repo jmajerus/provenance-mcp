@@ -146,7 +146,9 @@ through the server's Access hostname.
   - *By system* shows recorded offers or **Availability unknown**. Edit an
     offer list by vendor or by individual model. The editor shows the
     system’s provider and existing choices by default. Search all models
-    or show other vendors to add more. **Review offer list** shows
+    or show other vendors to add more. **Import list** reads a text file of
+    model names and adds the catalog entries it recognizes to the draft.
+    **Review offer list** shows
     current offers alongside new provider suggestions. Include or remove
     individual models and review the planned additions and removals before
     saving. Saving records exactly the selected models, including

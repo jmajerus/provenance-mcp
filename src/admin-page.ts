@@ -178,6 +178,8 @@ export const ADMIN_PAGE = `<!doctype html>
           <button class="act" type="button" id="offer-mode">Edit offer list</button>
           <label id="offer-search-field" hidden>Search all models <input id="offer-search" type="search" placeholder="Vendor, label, or model ID"></label>
           <button class="act" type="button" id="offer-catalog-toggle" aria-controls="offer-options" hidden>Show other vendors</button>
+          <button class="act" type="button" id="offer-import" hidden>Import list</button>
+          <input id="offer-import-file" type="file" accept=".txt,.csv,.md,text/plain" hidden>
           <button class="act" type="button" id="offer-suggest" hidden></button>
           <button class="act primary" type="button" id="offer-apply-suggestions" hidden disabled>Apply changes to draft</button>
           <button class="act" type="button" id="offer-close-suggestions" hidden>Cancel review</button>
@@ -197,6 +199,7 @@ export const ADMIN_PAGE = `<!doctype html>
       <div id="offer-content" hidden>
         <p class="help" id="offer-mode-help"></p>
         <div id="offer-change-summary" role="status" hidden></div>
+        <p class="help" id="offer-import-note" hidden></p>
         <label id="offer-removed-on-field" hidden>Effective removal date (optional)
           <input id="offer-removed-on" type="date">
         </label>
@@ -839,6 +842,11 @@ function renderOffers() {
     : sys.makerLabel ? 'Review ' + sys.makerLabel + ' suggestions' : 'Review suggested models';
   $('#offer-apply-suggestions').hidden = $('#offer-close-suggestions').hidden = !reviewing;
   $('#offer-search-field').hidden = reviewing || !custom;
+  $('#offer-import').hidden = reviewing || !custom;
+  const missed = st.importUnmatched ?? [];
+  const importNote = $('#offer-import-note');
+  importNote.hidden = reviewing || !custom || !missed.length;
+  importNote.textContent = missed.length ? 'No catalog entry for ' + missed.join(', ') + '.' : '';
   $('#offer-catalog-toggle').hidden = true;
   $('#offer-bulk').hidden = reviewing || !custom;
   $('#offer-options').hidden = !!reviewing;
@@ -954,11 +962,37 @@ async function loadOffers(slug, { preserveDraft = false, checkpoint } = {}) {
     }
   }
 }
+$('#offer-import').addEventListener('click', () => $('#offer-import-file').click());
+$('#offer-import-file').addEventListener('change', async () => {
+  const input = $('#offer-import-file');
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file || !offerState) return;
+  if (file.size > 100000) { showError($('#offer-error'), 'That file is too large.'); return; }
+  showError($('#offer-error'));
+  try {
+    const result = await api('/api/offers/match', { method: 'POST', body: JSON.stringify({ text: await file.text() }) });
+    const st = offerState;
+    const ids = new Set(st.ticked);
+    let added = 0;
+    for (const hit of result.matched) if (!ids.has(hit.id)) { ids.add(hit.id); added += 1; }
+    st.importUnmatched = result.unmatched;
+    chooseOffers([...ids]);
+    const matched = result.matched.length;
+    const missed = result.unmatched.length;
+    const detail = missed ? ' ' + missed + ' unmatched.' : '';
+    toast((matched
+      ? 'Matched ' + matched + (matched === 1 ? ' name' : ' names') + (added ? '. ' + added + ' added to the draft.' : '. Already in the draft.')
+      : 'No names matched.') + detail);
+    ($('#offer-save').disabled ? $('#offer-import') : $('#offer-save')).focus();
+  } catch (err) { showError($('#offer-error'), err.message); }
+});
 $('#offer-mode').addEventListener('click', () => {
   const st = offerState;
   if (st.mode === 'curated') {
     st.ticked = new Set(st.entries.filter(e => e.systems.includes(st.info.system.slug)).map(e => e.id));
     st.mode = 'open';
+    st.importUnmatched = [];
   } else {
     st.mode = 'curated';
   }
@@ -969,6 +1003,7 @@ $('#offer-discard').addEventListener('click', () => {
   const st = offerState;
   st.mode = st.info.mode;
   st.ticked = new Set(st.saved);
+  st.importUnmatched = [];
   renderOffers();
   $('#offer-mode').focus();
 });

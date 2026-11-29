@@ -23,7 +23,7 @@ import { bylineName, renderCreditLine } from './rules/credit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
-import { isOffered, servedSystems, suggestOffers } from './offers.js';
+import { isOffered, matchOfferImport, servedSystems, suggestOffers } from './offers.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -558,6 +558,17 @@ export function createApp(options: AppOptions) {
     };
   }
 
+  /** Match a copied model list to catalog entries. The caller adds the hits to a draft; nothing is saved. */
+  async function matchOffers(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const text = body?.text;
+    if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text must be a list of model names.');
+    if (text.length > 100_000) throw new HttpError(400, 'The list is too long.');
+    const [all, retirements] = await Promise.all([store.listOverlay(), store.listRetirements()]);
+    const entries = all.filter(e => !retirements.has(modelKey(e))).map(e => ({ id: e.id, label: e.label, model: e.model }));
+    return send(res, 200, matchOfferImport(text, entries));
+  }
+
   async function setOffers(slug: string, req: IncomingMessage, res: ServerResponse) {
     const t = table.current().table;
     if (!t.systemsBySlug.has(slug)) throw new HttpError(404, 'No such system.');
@@ -672,6 +683,7 @@ export function createApp(options: AppOptions) {
           return { ...e, ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
         }) });
     }
+    if (path === '/api/offers/match' && req.method === 'POST') return matchOffers(req, res);
     const offers = /^\/api\/offers\/([a-z0-9-]+)$/.exec(path);
     if (offers && req.method === 'GET') return send(res, 200, await offersFor(offers[1]));
     if (offers && req.method === 'PUT') return setOffers(offers[1], req, res);
