@@ -85,6 +85,11 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
     unknown_curated = set(curated) - system_slugs
     if unknown_curated:
         raise SystemExit(f"overlay curated: unknown systems {sorted(unknown_curated)}")
+    entry_labels = {e["label"].strip().lower() for e in overlay["entries"]}
+    for system, labels in sorted(curated.items()):
+        stale = sorted(labels - entry_labels)
+        if stale:
+            raise SystemExit(f"overlay curated {system}: unknown labels {stale}")
     slug_order = [s["slug"] for s in systems]
 
     def served_systems(e):

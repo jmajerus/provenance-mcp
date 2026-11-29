@@ -626,7 +626,11 @@ easier to look at one system and tick its models than to scope each model
 - **No entry may be offered nowhere.** The format can't say so, since an
   empty list means every system. Such changes are refused, including
   unticking the last system of a system-specific entry, which would make it
-  general.
+  general, and a general entry when every system is curated.
+- Naming a curated system in an entry's own `systems` adds the entry to that
+  system's list, so a new entry can always be offered somewhere.
+- Every overlay write (entries and offers) takes the overlay revision row
+  first, so they don't interleave.
 - **Suggestions** for curating: entries whose model the system's provider
   makes (when the provider is a models.dev maker), local exceptions whose
   label starts with the system's or the maker's name, and entries already

@@ -138,7 +138,8 @@ through the server's Access hostname.
   id; search by id or name. A model models.dev doesn't list yet is a flagged
   local exception. Changes take effect at once.
   - *By model* edits entries. "Only for systems" makes an entry
-    system-specific, such as Composer for Cursor.
+    system-specific, such as Composer for Cursor. Naming a curated system
+    there also ticks the entry in that system's list.
   - *By system* picks a system and ticks the entries its picker offers. An
     **open** system (the default) offers every general entry plus the
     system-specific ones ticked for it. A **curated** system offers exactly

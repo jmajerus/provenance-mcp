@@ -410,16 +410,19 @@ export function createApp(options: AppOptions) {
     const unknown = systems.filter(x => !t.systemsBySlug.has(x));
     if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
     const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
-    if (systems.length) {
-      // A system-specific entry must still reach some picker: its systems may all be curated without it.
-      const curated = await store.listCurated();
-      const probe: OfferEntry = { id: id ?? -1, label, model: input.model, systems };
+    // The entry must still reach some picker: a system-specific entry's systems may all be curated without
+    // it, and a general one is offered by no system when every system is curated. Checked under the lock.
+    const reachable = (savedId: number, curated: Curated) => {
+      const probe: OfferEntry = { id: savedId, label, model: input.model, systems };
       if (unoffered([probe], curated, t.t.systems.map(x => x.slug)).length) {
-        throw new HttpError(409, `No picker would offer "${label}": ${systems.join(', ')} ${systems.length > 1 ? 'are' : 'is'} curated without it. Tick it in By system, or name an open system.`);
+        throw new HttpError(409, systems.length
+          ? `No picker would offer "${label}": ${systems.join(', ')} ${systems.length > 1 ? 'are' : 'is'} unknown.`
+          : `No picker would offer "${label}": every system is curated. Name the systems that should offer it in "Only for systems".`);
       }
-    }
+    };
     let entry;
-    try { entry = await store.saveOverlay(input, id); } catch (error) {
+    try { entry = await store.saveOverlay(input, id, reachable); } catch (error) {
+      if (error instanceof HttpError) throw error;
       if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
       throw error;
     }

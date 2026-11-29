@@ -111,8 +111,28 @@ test('a change that would leave an entry offered nowhere is refused', async () =
   const res2 = await call('PUT', `/api/overlay/${opus}`, { label: 'Claude Opus 5', model: 'anthropic/claude-opus-5', systems: ['claude'] });
   assert.equal(res2.status, 200, 'claude ticks it');
   const res3 = await call('POST', '/api/overlay', { label: 'Only Claude Y', model: 'openai/gpt-5.5', systems: ['claude'] });
-  assert.equal(res3.status, 409, 'claude is curated without it');
+  assert.equal(res3.status, 201, 'naming a curated system adds the entry to its list');
+  const y = (await res3.json() as { entry: { id: number } }).entry.id;
+  assert.ok((await store.listCurated()).get('claude')!.has(y));
+  assert.deepEqual(served().get('Only Claude Y'), ['claude']);
+  assert.equal((await call('DELETE', `/api/overlay/${y}`)).status, 200);
   await call('PUT', `/api/overlay/${opus}`, { label: 'Claude Opus 5', model: 'anthropic/claude-opus-5' });
+});
+
+test('when every system is curated, a general entry is refused and a named one is offered', async () => {
+  const before = new Map<string, Offers>();
+  for (const slug of slugs) before.set(slug, await offers(slug));
+  for (const slug of slugs) assert.equal((await call('PUT', `/api/offers/${slug}`, { mode: 'curated', entries: before.get(slug)!.offered })).status, 200, slug);
+  const general = await call('POST', '/api/overlay', { label: 'Everywhere Z', model: 'openai/gpt-5.5' });
+  assert.equal(general.status, 409, 'no system would offer it, and it would be served as offered everywhere');
+  assert.match((await general.json() as { error: string }).error, /every system is curated/);
+  assert.ok(!(await store.listOverlay()).some(e => e.label === 'Everywhere Z'), 'nothing was written');
+  const named = await call('POST', '/api/overlay', { label: 'Named Z', model: 'openai/gpt-5.5', systems: ['codex'] });
+  assert.equal(named.status, 201);
+  assert.deepEqual(served().get('Named Z'), ['codex']);
+  await call('DELETE', `/api/overlay/${(await named.json() as { entry: { id: number } }).entry.id}`);
+  for (const [slug, o] of before) await call('PUT', `/api/offers/${slug}`, { mode: o.mode, entries: o.offered });
+  assert.equal((await store.listCurated()).size, 1, 'back to only claude curated');
 });
 
 test('offers input is validated', async () => {

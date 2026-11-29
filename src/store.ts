@@ -386,10 +386,17 @@ export class Store {
 
   async getOverlay(id: number) { return (await this.listOverlay()).find(e => e.id === id) ?? null; }
 
-  /** Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. */
-  async saveOverlay(input: OverlayInput, id?: number): Promise<OverlayEntry> {
+  /**
+   * Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. Naming a curated
+   * system in the entry's `systems` adds the entry to that system's list. `check` sees the saved entry's id
+   * and the curated lists afterwards, and throws to refuse the save.
+   */
+  async saveOverlay(input: OverlayInput, id?: number,
+    check?: (id: number, curated: Map<string, Set<number>>) => void): Promise<OverlayEntry> {
     const key = sightingKey(input.label);
     const rowId = await this.db.transaction(async tx => {
+      // Every overlay write takes the revision row first, so it can't interleave with setOffers.
+      await lockRevision(tx, 'overlay.revision');
       const clash = (await tx.query<{ id: number }>('SELECT id FROM overlay WHERE label_key = $1', [key])).rows[0];
       if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
       const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date()];
@@ -402,6 +409,15 @@ export class Store {
         await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6, updated_at = $7
           WHERE id = $8`, [...args, id]);
       }
+      const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
+        .map(row => [row.system, new Set(row.entries)]));
+      for (const system of input.systems) {
+        const list = curated.get(system);
+        if (!list || list.has(rid!)) continue;
+        list.add(rid!);
+        await tx.query('UPDATE curated_systems SET entries = $1, updated_at = $2 WHERE system = $3', [JSON.stringify([...list]), new Date(), system]);
+      }
+      check?.(rid!, curated);
       await bumpRevision(tx);
       return rid!;
     });
@@ -463,6 +479,7 @@ export class Store {
 
   async deleteOverlay(id: number) {
     return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
       const r = await tx.query('DELETE FROM overlay WHERE id = $1', [id]);
       if (r.rowCount) {
         // Curated lists drop the entry too.
