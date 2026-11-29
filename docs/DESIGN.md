@@ -498,7 +498,8 @@ It edits:
   label that references a models.dev `provider/id`, or is explicitly flagged
   as a local exception for a model models.dev lacks, such as "Composer 2.5".
   Exceptions are reviewed for retirement once models.dev lists the model.
-  Entries can be scoped to the systems whose pickers offer them.
+  Entries can be scoped to the systems whose pickers offer them, edited per
+  entry or per system (see "Picker offers").
 - **Credit templates,** as above.
 - **Sightings review,** as above.
 
@@ -605,7 +606,37 @@ served table; it isn't a copy for others.
   by the stamping service. iasp-build
   ignores it.
 - **`overlay[].systems`** scopes picker choices only. It does not restrict
-  matching. If it's missing, the entry applies to every system.
+  matching. If it's missing, the entry applies to every system. The service
+  derives it from what each system offers (below).
+
+### Picker offers
+
+Which entries each system's picker offers is edited per system, because it is
+easier to look at one system and tick its models than to scope each model
+(John, 2026-11-29).
+
+- Every system is **open** unless it is **curated**.
+  - An open system offers every general entry (one with no `systems` of its
+    own), plus the system-specific entries that name it.
+  - A curated system offers exactly the entries in its list (stored in
+    `curated_systems`), whatever their own `systems` say.
+- **Served form.** Each entry's served `systems` lists the systems that offer
+  it, in table order. A general entry that every system offers is served
+  without `systems`, so systems added later get it.
+- **No entry may be offered nowhere.** The format can't say so, since an
+  empty list means every system. Such changes are refused, including
+  unticking the last system of a system-specific entry, which would make it
+  general, and a general entry when every system is curated.
+- Naming a curated system in an entry's own `systems` adds the entry to that
+  system's list, so a new entry can always be offered somewhere.
+- Every overlay write (entries and offers) takes the overlay revision row
+  first, so they don't interleave.
+- **Suggestions** for curating: entries whose model the system's provider
+  makes (when the provider is a models.dev maker), local exceptions whose
+  label starts with the system's or the maker's name, and entries already
+  naming the system.
+- **overlay.json** carries curated lists as `curated: {system: [labels]}`.
+  Seeding and `scripts/build_match_table.py` read it, and export writes it.
 
 ### Where the table is published
 
@@ -718,6 +749,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | Storage is the cluster's Postgres: the `provenance` database and role on postgresql.localdomain. The superuser URL is used only to create them. Existing SQLite data was imported once. |
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
+| 2026-11-29 | Picker offers are edited per system: open (every general entry) or curated (exactly the ticked entries). The served `overlay[].systems` is derived, so consumers are unchanged. |
 
 ## Open questions
 

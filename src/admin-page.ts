@@ -51,6 +51,12 @@ export const ADMIN_PAGE = `<!doctype html>
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
   dt { color: var(--muted); } dd { margin: 0; }
   .muted { color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 12px; }
+  .seg button { border: 0; background: var(--bg); color: var(--muted); font: inherit; padding: 5px 14px; cursor: pointer; }
+  .seg button[aria-selected="true"] { background: var(--soft); color: var(--fg); font-weight: 600; }
+  label.inline { flex-direction: row; align-items: center; gap: 5px; font-size: 14px; color: var(--fg); }
+  tr.group td { background: var(--soft); font-weight: 600; font-size: 12px; color: var(--muted); }
+  tr.off td:not(:first-child) { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -70,19 +76,38 @@ export const ADMIN_PAGE = `<!doctype html>
   <p class="help">The model overlay: picker labels mapped to models.dev ids, or flagged local exceptions for models
   models.dev doesn't list yet. Edits take effect at once in the served match table. <span id="overlay-rev" class="muted"></span>
   <a href="/api/overlay/export">Export overlay.json</a></p>
+  <div class="seg" role="tablist"><button type="button" data-view="by-model" aria-selected="true">By model</button><button type="button" data-view="by-system" aria-selected="false">By system</button></div>
+  <div id="by-model">
   <form class="row" id="overlay-form">
     <input type="hidden" name="id">
     <label>Picker label <input name="label" required maxlength="100" size="22"></label>
     <label>models.dev id <input name="model" list="model-options" size="34" placeholder="provider/id" autocomplete="off"></label>
     <datalist id="model-options"></datalist>
     <label><span>Local exception</span><input type="checkbox" name="local"></label>
-    <label>Systems (pickers only) <input name="systems" list="system-options" size="22" placeholder="comma-separated slugs"></label>
+    <label>Only for systems <input name="systems" list="system-options" size="22" placeholder="blank: every open system"></label>
     <datalist id="system-options"></datalist>
     <label>Note <input name="note" maxlength="500" size="30"></label>
     <button class="act primary" type="submit" id="overlay-save">Add</button>
     <button class="act" type="button" id="overlay-cancel" hidden>Cancel</button>
   </form>
-  <table><thead><tr><th>Label</th><th>Model</th><th>Systems</th><th>Note</th><th></th></tr></thead><tbody id="overlay-rows"></tbody></table>
+  <table><thead><tr><th>Label</th><th>Model</th><th>Offered to</th><th>Note</th><th></th></tr></thead><tbody id="overlay-rows"></tbody></table>
+  </div>
+  <div id="by-system" hidden>
+  <p class="help">Choose which picker entries a system offers. An <b>open</b> system offers every general entry, plus
+  the system-specific ones you tick (such as Composer for Cursor). A <b>curated</b> system offers exactly the ticked
+  entries; entries added later aren't offered to it until you tick them.</p>
+  <div class="bar">
+    <label>System <select id="offer-system"></select></label>
+    <label class="inline"><input type="radio" name="offer-mode" value="open"> Open</label>
+    <label class="inline"><input type="radio" name="offer-mode" value="curated"> Curated</label>
+    <button class="act" type="button" id="offer-suggest" hidden></button>
+    <button class="act" type="button" id="offer-all" hidden>All</button>
+    <button class="act" type="button" id="offer-none" hidden>None</button>
+    <button class="act primary" type="button" id="offer-save">Save</button>
+    <span class="muted" id="offer-status"></span>
+  </div>
+  <table><thead><tr><th></th><th>Label</th><th>Model</th><th>Scope</th></tr></thead><tbody id="offer-rows"></tbody></table>
+  </div>
 </section>
 
 <section id="sightings" hidden>
@@ -185,6 +210,7 @@ for (const b of document.querySelectorAll('nav button')) b.addEventListener('cli
 async function loadSystems() {
   const r = await api('/api/systems');
   systems = r.systems;
+  makers = new Map((r.makers || []).map(m => [m.id, m.label]));
   const s = r.sources || {};
   $('#sources').textContent = 'generative-systems v' + (s.generativeSystems?.version ?? '?') + ' · models.dev ' +
     (s.modelsDev?.snapshot ?? '?') + ' · overlay r' + (s.overlay?.revision ?? '?') + (s.clients ? ' · clients r' + s.clients.revision : '');
@@ -217,13 +243,22 @@ form.addEventListener('submit', async e => {
     toast(id ? 'Saved' : 'Added'); resetForm(); loadModels(); loadSystems();
   } catch (err) { toast(err.message, true); }
 });
+/** "every system", the list, or "every system except …" when that is shorter. */
+function offeredText(to) {
+  if (!to) return el('span', { class: 'muted', text: 'every system' });
+  const missing = systems.map(x => x.slug).filter(x => !to.includes(x));
+  return missing.length < to.length
+    ? el('span', {}, el('span', { class: 'muted', text: 'every system except ' }), el('span', { class: 'mono', text: missing.join(', ') }))
+    : el('span', { class: 'mono', text: to.join(', ') });
+}
 async function loadModels() {
   const r = await api('/api/overlay');
   $('#overlay-rev').textContent = 'Revision ' + r.revision + ', ' + r.entries.length + ' entries.';
   $('#overlay-rows').replaceChildren(...r.entries.map(e => el('tr', {},
     el('td', { text: e.label }),
     el('td', {}, e.local ? pill('local exception', 'local') : el('span', { class: 'mono', text: e.model })),
-    el('td', { class: 'mono', text: e.systems.join(', ') || '—' }),
+    el('td', {}, offeredText(e.offeredTo),
+      e.systems.length ? el('div', { class: 'muted', text: 'only for ' + e.systems.join(', ') }) : null),
     el('td', { class: 'muted', text: e.note || '' }),
     el('td', {},
       el('button', { class: 'act', text: 'Edit', onclick: () => {
@@ -237,7 +272,94 @@ async function loadModels() {
         catch (err) { toast(err.message, true); }
       } })))));
 }
-loaders.models = loadModels;
+loaders.models = () => (offerView ? loadOffers() : loadModels());
+
+// Models: by system
+let offerView = false;
+let offerState = null;
+for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', async () => {
+  if (offerState?.dirty && !confirm('Discard unsaved changes?')) return;
+  offerView = b.dataset.view === 'by-system';
+  for (const o of document.querySelectorAll('.seg button')) o.setAttribute('aria-selected', String(o === b));
+  $('#by-model').hidden = offerView; $('#by-system').hidden = !offerView;
+  loaders.models();
+});
+let makers = new Map();
+const firstWord = l => l.trim().split(/\\s+/)[0].toLowerCase();
+/** Group by maker; a local exception joins the maker of a listed model whose label starts with the same word. */
+function makerGroups(entries) {
+  const byWord = new Map();
+  for (const e of entries) if (e.model && !byWord.has(firstWord(e.label))) byWord.set(firstWord(e.label), e.model.split('/')[0]);
+  const groups = new Map();
+  for (const e of entries) {
+    const id = e.model ? e.model.split('/')[0] : byWord.get(firstWord(e.label));
+    const g = id ? (makers.get(id) || id) : 'Other local exceptions';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(e);
+  }
+  const other = groups.get('Other local exceptions');
+  if (other) { groups.delete('Other local exceptions'); groups.set('Other local exceptions', other); }
+  return groups;
+}
+function offerMode() { return document.querySelector('input[name=offer-mode]:checked')?.value || 'open'; }
+function renderOffers() {
+  const st = offerState; const curated = offerMode() === 'curated';
+  const sys = st.info.system;
+  $('#offer-suggest').hidden = !curated || !st.info.suggested;
+  $('#offer-suggest').textContent = 'Suggest: ' + (sys.makerLabel || sys.provider || '') + ' models';
+  $('#offer-all').hidden = !curated; $('#offer-none').hidden = !curated;
+  const offeredNow = st.entries.filter(e => (!curated && !e.systems.length) || st.ticked.has(e.id)).length;
+  $('#offer-status').textContent = offeredNow + ' of ' + st.entries.length + ' offered' + (st.dirty ? ' · unsaved changes' : '');
+  const groups = makerGroups(st.entries);
+  const rows = [];
+  for (const [g, list] of groups) {
+    rows.push(el('tr', { class: 'group' }, el('td', {}), el('td', { colspan: 3, text: g + ' (' + list.length + ')' })));
+    for (const e of list) {
+      const general = !e.systems.length;
+      const locked = !curated && general;
+      const on = locked || st.ticked.has(e.id);
+      const box = el('input', { type: 'checkbox', 'aria-label': e.label });
+      box.checked = on; box.disabled = locked;
+      if (locked) box.title = 'Open systems offer every general entry. Switch to curated to choose.';
+      box.addEventListener('change', () => { if (box.checked) st.ticked.add(e.id); else st.ticked.delete(e.id); st.dirty = true; renderOffers(); });
+      rows.push(el('tr', { class: on ? '' : 'off' }, el('td', {}, box), el('td', { text: e.label }),
+        el('td', { class: 'mono', text: e.local ? '(local)' : e.model }),
+        el('td', { class: 'muted', text: general ? 'general' : 'only for ' + e.systems.join(', ') })));
+    }
+  }
+  $('#offer-rows').replaceChildren(...rows);
+}
+async function loadOffers(slug) {
+  const ov = await api('/api/overlay');
+  const select = $('#offer-system');
+  const current = slug || select.value || (systems[0] && systems[0].slug);
+  select.replaceChildren(...systems.map(x => el('option', { value: x.slug, text: x.label + (ov.curated[x.slug] ? ' (curated)' : '') })));
+  if (!current) return;
+  select.value = current;
+  const info = await api('/api/offers/' + encodeURIComponent(current));
+  offerState = { info, entries: ov.entries, ticked: new Set(info.offered), dirty: false };
+  for (const r of document.querySelectorAll('input[name=offer-mode]')) r.checked = r.value === info.mode;
+  renderOffers();
+}
+$('#offer-system').addEventListener('change', e => {
+  if (offerState?.dirty && !confirm('Discard unsaved changes?')) { e.target.value = offerState.info.system.slug; return; }
+  loadOffers(e.target.value);
+});
+for (const r of document.querySelectorAll('input[name=offer-mode]')) r.addEventListener('change', () => {
+  // Switching to curated starts from what the system offers now: untick what it shouldn't.
+  if (offerMode() === 'curated') for (const e of offerState.entries) if (!e.systems.length) offerState.ticked.add(e.id);
+  offerState.dirty = true; renderOffers();
+});
+$('#offer-suggest').addEventListener('click', () => { offerState.ticked = new Set(offerState.info.suggested); offerState.dirty = true; renderOffers(); });
+$('#offer-all').addEventListener('click', () => { offerState.ticked = new Set(offerState.entries.map(e => e.id)); offerState.dirty = true; renderOffers(); });
+$('#offer-none').addEventListener('click', () => { offerState.ticked = new Set(); offerState.dirty = true; renderOffers(); });
+$('#offer-save').addEventListener('click', async () => {
+  const slug = offerState.info.system.slug;
+  try {
+    await api('/api/offers/' + encodeURIComponent(slug), { method: 'PUT', body: JSON.stringify({ mode: offerMode(), entries: [...offerState.ticked] }) });
+    toast('Saved ' + offerState.info.system.label); offerState.dirty = false; loadOffers(slug); loadSystems();
+  } catch (err) { toast(err.message, true); }
+});
 
 // Sightings
 $('#sighting-filter').addEventListener('change', () => loadSightings());

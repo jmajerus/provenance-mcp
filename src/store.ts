@@ -145,7 +145,11 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE check_ins (id bigserial PRIMARY KEY, captured_at timestamptz NOT NULL, key text NOT NULL, name text NOT NULL,
      title text, version text, user_agent text);
    CREATE INDEX check_ins_agent ON check_ins (user_agent, captured_at);`,
+  `CREATE TABLE curated_systems (system text PRIMARY KEY, entries jsonb NOT NULL, updated_at timestamptz NOT NULL);`,
 ];
+
+/** A change to what systems offer that can't be made as asked. The message is safe to show. */
+export class OfferConflict extends Error {}
 
 /** Check-in events kept for pairing probes; older ones are pruned. */
 const CHECK_IN_KEEP = 2000;
@@ -351,14 +355,23 @@ export class Store {
   /** The overlay is seeded once from the repo's data/overlay.json; afterwards the admin page owns it. */
   async overlaySeeded() { return (await this.getValue<boolean>('overlay.seeded')) === true; }
 
-  async seedOverlay(entries: OverlayInput[], revision: number) {
+  /** Seed the overlay, and curated systems' lists given as entry labels (overlay.json's `curated`). */
+  async seedOverlay(entries: OverlayInput[], revision: number, curated: Record<string, string[]> = {}) {
     const at = new Date();
     await this.db.transaction(async tx => {
       await tx.query('DELETE FROM overlay');
+      await tx.query('DELETE FROM curated_systems');
+      const ids = new Map<string, number>();
       for (const [i, e] of entries.entries()) {
-        await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        const r = await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
           [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at]);
+        ids.set(sightingKey(e.label), r.rows[0].id);
+      }
+      for (const [system, labels] of Object.entries(curated)) {
+        const list = labels.map(l => ids.get(sightingKey(l)));
+        if (list.some(id => id === undefined)) throw new Error(`curated ${system}: unknown overlay label in ${JSON.stringify(labels)}`);
+        await tx.query('INSERT INTO curated_systems (system, entries, updated_at) VALUES ($1, $2, $3)', [system, JSON.stringify(list), at]);
       }
       await setValueIn(tx, 'overlay.revision', revision);
       await setValueIn(tx, 'overlay.seeded', true);
@@ -368,18 +381,22 @@ export class Store {
   async overlayRevision() { return (await this.getValue<number>('overlay.revision')) ?? 0; }
 
   async listOverlay(): Promise<OverlayEntry[]> {
-    return (await this.db.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(r => ({
-      id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === true,
-      systems: r.systems as string[], note: (r.note as string | null) ?? null, updatedAt: iso(r.updated_at)!,
-    }));
+    return (await this.db.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(rowToOverlay);
   }
 
   async getOverlay(id: number) { return (await this.listOverlay()).find(e => e.id === id) ?? null; }
 
-  /** Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. */
-  async saveOverlay(input: OverlayInput, id?: number): Promise<OverlayEntry> {
+  /**
+   * Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. Naming a curated
+   * system in the entry's `systems` adds the entry to that system's list. `check` sees the saved entry's id
+   * and the curated lists afterwards, and throws to refuse the save.
+   */
+  async saveOverlay(input: OverlayInput, id?: number,
+    check?: (id: number, curated: Map<string, Set<number>>) => void): Promise<OverlayEntry> {
     const key = sightingKey(input.label);
     const rowId = await this.db.transaction(async tx => {
+      // Every overlay write takes the revision row first, so it can't interleave with setOffers.
+      await lockRevision(tx, 'overlay.revision');
       const clash = (await tx.query<{ id: number }>('SELECT id FROM overlay WHERE label_key = $1', [key])).rows[0];
       if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
       const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date()];
@@ -392,16 +409,86 @@ export class Store {
         await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6, updated_at = $7
           WHERE id = $8`, [...args, id]);
       }
+      const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
+        .map(row => [row.system, new Set(row.entries)]));
+      for (const system of input.systems) {
+        const list = curated.get(system);
+        if (!list || list.has(rid!)) continue;
+        list.add(rid!);
+        await tx.query('UPDATE curated_systems SET entries = $1, updated_at = $2 WHERE system = $3', [JSON.stringify([...list]), new Date(), system]);
+      }
+      check?.(rid!, curated);
       await bumpRevision(tx);
       return rid!;
     });
     return (await this.getOverlay(rowId))!;
   }
 
+  /** Curated systems and the overlay entry ids each offers. Systems not listed are open. */
+  async listCurated(): Promise<Map<string, Set<number>>> {
+    const r = await this.db.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems ORDER BY system');
+    return new Map(r.rows.map(row => [row.system, new Set(row.entries)]));
+  }
+
+  /**
+   * Set what one system offers. Curated: exactly `ids`. Open: every general entry, and of the system-specific
+   * entries, those in `ids` (the system is added to or removed from each one's own list). `check` sees the
+   * resulting overlay and curated lists and throws to refuse the change. Bumps the overlay revision.
+   */
+  async setOffers(system: string, mode: 'open' | 'curated', ids: number[],
+    check: (entries: OverlayEntry[], curated: Map<string, Set<number>>) => void) {
+    await this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const entries = (await tx.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(rowToOverlay);
+      const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
+        .map(row => [row.system, new Set(row.entries)]));
+      const known = new Set(entries.map(e => e.id));
+      const unknown = ids.filter(id => !known.has(id));
+      if (unknown.length) throw new Error(`unknown overlay entries: ${unknown.join(', ')}`);
+      const want = new Set(ids);
+      const changed: OverlayEntry[] = [];
+      if (mode === 'curated') curated.set(system, want);
+      else {
+        curated.delete(system);
+        for (const e of entries) {
+          if (!e.systems.length) continue;
+          const has = e.systems.includes(system);
+          if (has === want.has(e.id)) continue;
+          e.systems = has ? e.systems.filter(s => s !== system) : [...e.systems, system];
+          changed.push(e);
+        }
+        // An empty list would make a system-specific entry general, offered everywhere: never by unticking.
+        const emptied = changed.filter(e => !e.systems.length);
+        if (emptied.length) {
+          throw new OfferConflict(`${emptied.map(e => '"' + e.label + '"').join(', ')} would be offered to every system, not none. ` +
+            'Offer it to another system first, or delete it.');
+        }
+      }
+      check(entries, curated);
+      const at = new Date();
+      for (const e of changed) await tx.query('UPDATE overlay SET systems = $1, updated_at = $2 WHERE id = $3', [JSON.stringify(e.systems), at, e.id]);
+      if (mode === 'curated') {
+        await tx.query(`INSERT INTO curated_systems (system, entries, updated_at) VALUES ($1, $2, $3)
+          ON CONFLICT (system) DO UPDATE SET entries = EXCLUDED.entries, updated_at = EXCLUDED.updated_at`, [system, JSON.stringify([...want]), at]);
+      } else {
+        await tx.query('DELETE FROM curated_systems WHERE system = $1', [system]);
+      }
+      await bumpRevision(tx);
+    });
+  }
+
   async deleteOverlay(id: number) {
     return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
       const r = await tx.query('DELETE FROM overlay WHERE id = $1', [id]);
-      if (r.rowCount) await bumpRevision(tx);
+      if (r.rowCount) {
+        // Curated lists drop the entry too.
+        const lists = (await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows;
+        for (const l of lists.filter(x => x.entries.includes(id))) {
+          await tx.query('UPDATE curated_systems SET entries = $1 WHERE system = $2', [JSON.stringify(l.entries.filter(x => x !== id)), l.system]);
+        }
+        await bumpRevision(tx);
+      }
       return r.rowCount > 0;
     });
   }
@@ -429,6 +516,13 @@ async function lockRevision(db: Db, key: string) {
 async function bumpRevision(db: Db, key = 'overlay.revision') {
   const current = (await db.query<{ value: number }>('SELECT value FROM kv WHERE key = $1 FOR UPDATE', [key])).rows[0]?.value ?? 0;
   await setValueIn(db, key, Number(current) + 1);
+}
+
+function rowToOverlay(r: Record<string, unknown>): OverlayEntry {
+  return {
+    id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === true,
+    systems: r.systems as string[], note: (r.note as string | null) ?? null, updatedAt: iso(r.updated_at)!,
+  };
 }
 
 function rowToSighting(row: Record<string, unknown>): Sighting {
