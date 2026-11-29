@@ -523,11 +523,17 @@ It does not edit systems or providers; terminology-mcp's editor does.
 - **Probes to rules.** The server is stateless, so a probe's tool call and
   the client's `initialize` arrive in separate requests. The probe carries
   meta keys, user agent and Access OAuth fields; the client's name usually
-  only comes in `initialize`, as a check-in sighting. The page pairs them by
-  user agent, nearest in time first, and drafts a rule from both: the
+  only comes in `initialize`. Each check-in is kept as an event (name, title,
+  version, user agent, time; the latest 2,000), and the page pairs a probe
+  with check-ins from its exact user agent in the hour before it, nearest
+  first. It drafts a rule from both: the
   check-in name, vendor meta keys (not `io.modelcontextprotocol/*`), and the
   redirect host unless it's a loopback address. A probe through
-  infrastructure gets no draft. Nothing is saved until the reviewer saves it.
+  infrastructure gets no draft, and a draft with no likely system leaves it
+  for the reviewer to pick. Nothing is saved until the reviewer saves it.
+- Name patterns run on names any client chooses, so a pattern with a
+  repeated group that contains a repeat or an alternation, or with a
+  backreference, is refused (catastrophic backtracking).
 - The page also reviews sightings, and shows stamps and the follow status.
 It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
 list, and the `modelSuggestions` freeze kind.

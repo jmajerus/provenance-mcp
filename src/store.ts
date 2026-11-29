@@ -142,7 +142,16 @@ const MIGRATIONS: string[] = [
      position integer NOT NULL, updated_at timestamptz NOT NULL);
    CREATE TABLE kv (key text PRIMARY KEY, value jsonb NOT NULL);`,
   `CREATE TABLE client_rules (id serial PRIMARY KEY, position integer NOT NULL, rule jsonb NOT NULL, updated_at timestamptz NOT NULL);`,
+  `CREATE TABLE check_ins (id bigserial PRIMARY KEY, captured_at timestamptz NOT NULL, key text NOT NULL, name text NOT NULL,
+     title text, version text, user_agent text);
+   CREATE INDEX check_ins_agent ON check_ins (user_agent, captured_at);`,
 ];
+
+/** Check-in events kept for pairing probes; older ones are pruned. */
+const CHECK_IN_KEEP = 2000;
+
+/** One initialize, as the client described itself. Kept so a probe can be paired with the check-in it followed. */
+export interface CheckInRecord { capturedAt: string; key: string; name: string; title: string | null; version: string | null; userAgent: string | null }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? null : new Date(String(v)).toISOString());
 
@@ -228,6 +237,26 @@ export class Store {
   async getSighting(key: string): Promise<Sighting | null> {
     const row = (await this.db.query('SELECT * FROM sightings WHERE key = $1', [key])).rows[0];
     return row ? rowToSighting(row) : null;
+  }
+
+  async recordCheckIn(report: ClientSelfReport, now = new Date()) {
+    const name = clip(report.name);
+    if (!name) return;
+    await this.db.query('INSERT INTO check_ins (captured_at, key, name, title, version, user_agent) VALUES ($1, $2, $3, $4, $5, $6)',
+      [now, sightingKey(name), name, clip(report.title), clip(report.version), clip(report.userAgent)]);
+    await this.db.query('DELETE FROM check_ins WHERE id <= (SELECT MAX(id) FROM check_ins) - $1', [CHECK_IN_KEEP]);
+  }
+
+  /**
+   * Check-ins from exactly this user agent within `beforeMs` before `at` (and a minute after, for clock skew),
+   * nearest first.
+   */
+  async checkInsNear(userAgent: string, at: Date, beforeMs = 60 * 60 * 1000, limit = 3): Promise<CheckInRecord[]> {
+    const r = await this.db.query(`SELECT * FROM check_ins WHERE user_agent = $1 AND captured_at BETWEEN $2 AND $3
+      ORDER BY ABS(EXTRACT(EPOCH FROM (captured_at - $4::timestamptz))), id DESC LIMIT $5`,
+      [userAgent, new Date(at.getTime() - beforeMs), new Date(at.getTime() + 60_000), at, limit]);
+    return r.rows.map(row => ({ capturedAt: iso(row.captured_at)!, key: row.key as string, name: row.name as string,
+      title: (row.title as string | null) ?? null, version: (row.version as string | null) ?? null, userAgent: (row.user_agent as string | null) ?? null }));
   }
 
   async recordProbe(record: ProbeRecord) {

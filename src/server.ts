@@ -177,8 +177,10 @@ export function createApp(options: AppOptions) {
       const m = message as { method?: unknown; params?: { clientInfo?: Record<string, unknown> } };
       const info = m.method === 'initialize' ? m.params?.clientInfo : undefined;
       if (info && typeof info.name === 'string') {
-        await sight({ name: info.name, title: info.title as string | undefined, version: info.version as string | undefined,
-          userAgent: header(req, 'user-agent') ?? null }, 'initialize');
+        const report = { name: info.name, title: info.title as string | undefined, version: info.version as string | undefined,
+          userAgent: header(req, 'user-agent') ?? null };
+        // The check-in event itself is kept too (rate-limited with the sighting), for pairing probes.
+        if (await sight(report, 'initialize')) await store.recordCheckIn(report);
       }
     }
   };
@@ -536,7 +538,11 @@ export function createApp(options: AppOptions) {
     if (path === '/api/probes' && req.method === 'GET') {
       const [probes, sightings, reviewed] = await Promise.all([store.listProbes(), store.listSightings(), store.reviewedNames()]);
       const t = table.current().table;
-      return send(res, 200, { probes: probes.map(p => ({ ...p, suggestion: suggestFromProbe(t, p, sightings, reviewed) })) });
+      const byKey = new Map(sightings.map(s => [s.key, s]));
+      return send(res, 200, { probes: await Promise.all(probes.map(async p => {
+        const near = p.userAgent ? await store.checkInsNear(p.userAgent, new Date(p.capturedAt)) : [];
+        return { ...p, suggestion: suggestFromProbe(t, p, near, byKey, reviewed) };
+      })) });
     }
     if (path === '/api/clients' && req.method === 'GET') {
       return send(res, 200, { seeded: await store.clientRulesSeeded(), revision: await store.clientRulesRevision(),

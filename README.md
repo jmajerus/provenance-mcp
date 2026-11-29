@@ -54,8 +54,8 @@ one, such as Claude Code, Cursor or Codex.
 2. Ask it to call `probe_mcp_client` with a short label, e.g.
    `{"label": "cursor"}`.
 3. Open the admin page's **Probes** tab. Each probe is shown with the
-   `initialize` check-in from the same user agent, which carries the client's
-   name (most clients send it only there), and with how the service
+   `initialize` check-in from the same user agent in the hour before it,
+   which carries the client's name (most clients send it only there), and with how the service
    identifies the client today.
 4. If it's unidentified or wrong, **Make rule** opens the Clients tab with a
    drafted rule: the check-in's name, the probe's vendor meta keys, and the
@@ -78,7 +78,9 @@ name a new system by the client's id where you can.
 Rules are tried in order and the first match wins. A rule names a system
 (and optionally `creditAs`, for the Claude-family rule) and matches on any of:
 exact client names, a name pattern, titles, meta keys, user agents or OAuth
-redirect hosts. Identification order is: rules with anything but a user agent,
+redirect hosts. Name patterns that could backtrack catastrophically (a
+repeated group containing a repeat or an alternation, or a backreference) are
+refused. Identification order is: rules with anything but a user agent,
 then reviewed names (`altLabel` sightings), then a system's own slug or label,
 then user-agent-only rules.
 

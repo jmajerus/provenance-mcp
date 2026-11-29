@@ -14,6 +14,7 @@ import { Store } from '../src/store.js';
 import { Follower } from '../src/follow.js';
 import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
 import { identify, systemByName } from '../src/rules/identify.js';
+import { unsafePattern } from '../src/client-rules.js';
 
 const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
 const clientsFile = fileURLToPath(new URL('../data/clients.json', import.meta.url));
@@ -104,6 +105,11 @@ test('client rule input is validated', async () => {
   assert.equal((await call('POST', '/api/clients', { system: 'nope', nameEquals: ['x'] })).status, 400);
   assert.equal((await call('POST', '/api/clients', { system: 'grok' })).status, 400, 'a matcher is required');
   assert.equal((await call('POST', '/api/clients', { system: 'grok', namePattern: '(' })).status, 400);
+  for (const namePattern of ['(a+)+$', '(a|ab)*', '(a)\\1']) {
+    const res = await call('POST', '/api/clients', { system: 'grok', namePattern });
+    assert.equal(res.status, 400, namePattern);
+    assert.match((await res.json() as { error: string }).error, /backtrack/);
+  }
   assert.equal((await call('POST', '/api/clients', { system: 'grok', metaKeys: 'a,b' })).status, 400);
   assert.equal((await call('POST', '/api/clients', { system: 'grok', nameEquals: ['x'], creditAs: 'nope' })).status, 400);
   assert.equal((await call('POST', '/api/clients', { system: 'grok', nameEquals: ['x'], position: -1 })).status, 400);
@@ -156,9 +162,9 @@ test('drafts keep creditAs, and leave the system empty when nothing points to on
   const at = new Date().toISOString();
   const probe = (label: string | null, userAgent: string) => store.recordProbe({ capturedAt: at, label, client: { name: null, title: null, version: null },
     metaKeys: [], perRequestClientInfo: null, userAgent, protocolVersion: null, access: null });
-  await store.recordSighting({ name: 'claude-code', userAgent: 'cc-test-agent' }, 'initialize');
+  await store.recordCheckIn({ name: 'claude-code', userAgent: 'cc-test-agent' });
   await probe('cc', 'cc-test-agent');
-  await store.recordSighting({ name: 'nameless-thing', userAgent: 'nameless/1' }, 'initialize');
+  await store.recordCheckIn({ name: 'nameless-thing', userAgent: 'nameless/1' });
   await probe(null, 'nameless/1');
   type P = { label: string | null; userAgent: string; suggestion: { draft: { system: string | null; creditAs?: string; nameEquals?: string[] } } };
   const probes = (await (await call('GET', '/api/probes')).json() as { probes: P[] }).probes;
@@ -176,4 +182,26 @@ test('concurrent saves keep positions distinct', async () => {
   assert.deepEqual(rows, rows.map((_, i) => i), 'positions are 0..n-1 with no duplicates');
   assert.equal(rows.length, before + 4);
   for (const e of saved) await store.deleteClientRule(e.id);
+});
+
+test('seeded patterns pass the backtracking check', () => {
+  for (const r of seed.clients) if (r.namePattern) assert.equal(unsafePattern(r.namePattern), null, r.namePattern);
+  assert.equal(unsafePattern('[(+]+'), null, 'characters in a class are not groups');
+  assert.equal(unsafePattern('^a\\(b\\)+$'), null, 'escaped parentheses are not groups');
+  assert.equal(unsafePattern('(?:x*){2,}'), 'nested repeat');
+});
+
+test('a probe pairs only with check-ins from its own user agent, not a sighting\'s other agents', async () => {
+  // The name checked in with agent A, then was stamped with agent B: a probe from B must not pair with it.
+  await store.recordCheckIn({ name: 'two-agents', userAgent: 'agent-a/1' });
+  await store.recordSighting({ name: 'two-agents', userAgent: 'agent-a/1' }, 'initialize');
+  await store.recordSighting({ name: 'two-agents', userAgent: 'agent-b/1' }, 'stamp');
+  await store.recordProbe({ capturedAt: new Date().toISOString(), label: null, client: { name: null, title: null, version: null },
+    metaKeys: [], perRequestClientInfo: null, userAgent: 'agent-b/1', protocolVersion: null, access: null });
+  type P = { userAgent: string; suggestion: { checkIns: { name: string }[] } };
+  const probes = (await (await call('GET', '/api/probes')).json() as { probes: P[] }).probes;
+  assert.deepEqual(probes.find(p => p.userAgent === 'agent-b/1')!.suggestion.checkIns, []);
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  await store.recordCheckIn({ name: 'stale', userAgent: 'agent-c/1' }, old);
+  assert.deepEqual(await store.checkInsNear('agent-c/1', new Date()), [], 'check-ins over an hour before the probe are not paired');
 });

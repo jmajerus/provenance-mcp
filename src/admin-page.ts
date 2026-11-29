@@ -306,7 +306,7 @@ async function loadProbes() {
     const checkIn = p.client.name
       ? el('span', { class: 'mono', text: [p.client.name, p.client.title, p.client.version].filter(Boolean).join(' · ') })
       : pair ? el('div', {}, el('span', { class: 'mono', text: [pair.name, pair.version].filter(Boolean).join(' · ') }),
-          el('div', { class: 'muted', text: 'initialize, ' + when(pair.lastSeen) + ((sg.checkIns.length > 1) ? ' (+' + (sg.checkIns.length - 1) + ' more)' : '') }))
+          el('div', { class: 'muted', text: 'initialize, ' + when(pair.at) + ((sg.checkIns.length > 1) ? ' (+' + (sg.checkIns.length - 1) + ' more)' : '') }))
       : el('span', { class: 'muted', text: '—' });
     const ident = sg.infrastructure ? pill('infrastructure')
       : sg.identifiesAs?.system ? el('div', {}, el('span', { class: 'mono', text: sg.identifiesAs.system }), el('div', { class: 'muted', text: sg.identifiesAs.via }))
