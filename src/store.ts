@@ -1,5 +1,6 @@
 import type { Db } from './db.js';
-import type { ClientFingerprint } from './rules/table.js';
+import type { ClientFingerprint, Retirement, TableModel } from './rules/table.js';
+import { isOffered } from './offers.js';
 
 /**
  * Sightings and probes. Privacy rule (handoff from terminology-mcp): store only what a client says about
@@ -84,11 +85,25 @@ export interface OverlayEntry {
   label: string;
   model: string | null;
   local: boolean;
+  localModel?: string | null;
   systems: string[];
   note: string | null;
   updatedAt: string;
 }
 export type OverlayInput = Omit<OverlayEntry, 'id' | 'updatedAt'>;
+export interface ModelRetirement extends Retirement {
+  label: string;
+  model: string | null;
+  snapshot: TableModel | null;
+  note: string | null;
+  localModel?: string | null;
+  version?: number;
+  undoneAt?: string;
+}
+export interface OfferRemoval { label: string; model: string | null; recordedAt: string; effectiveOn: string | null }
+export const modelKey = (entry: { model: string | null; label: string; localModel?: string | null }) =>
+  entry.model ? `id:${entry.model.toLowerCase()}` : entry.localModel ? `local-id:${entry.localModel}` : `local:${sightingKey(entry.label)}`;
+export class RetiredModelError extends Error {}
 
 /** One client identification rule, as stored. Order is priority: the first rule that matches wins. */
 export interface ClientRuleEntry { id: number; position: number; rule: ClientFingerprint; updatedAt: string }
@@ -103,8 +118,11 @@ export interface StampRecord {
   client:
     | { system: string; matched: string | null; via: string | null; clientName: string | null; model: string | null;
         modelSource: string | null; reasoning: string | null }
-    | { unidentified: true; clientName: string | null };
+    | { historical: true; system: string; model: string }
+    | { unidentified: true; clientName: string | null; model?: string; modelSource?: string };
   collaboration: string | null;
+  warnings?: string[];
+  historicalCorrection?: { occurredOn: string; reason: string };
 }
 
 const MAX_TEXT = 200;
@@ -146,10 +164,19 @@ const MIGRATIONS: string[] = [
      title text, version text, user_agent text);
    CREATE INDEX check_ins_agent ON check_ins (user_agent, captured_at);`,
   `CREATE TABLE curated_systems (system text PRIMARY KEY, entries jsonb NOT NULL, updated_at timestamptz NOT NULL);`,
+  `CREATE TABLE model_retirements (key text PRIMARY KEY, record jsonb NOT NULL);
+   CREATE TABLE offer_removals (id bigserial PRIMARY KEY, system text NOT NULL, record jsonb NOT NULL);
+   CREATE INDEX offer_removals_system ON offer_removals (system, id DESC);`,
+  `ALTER TABLE overlay ADD COLUMN local_model text;
+   UPDATE overlay SET local_model = 'muse-spark-2.0'
+     WHERE local AND model IS NULL AND label_key IN ('spark 2.0', 'muse spark 2.0');
+   INSERT INTO model_retirements (key, record)
+     SELECT 'local-id:muse-spark-2.0', record || '{"localModel":"muse-spark-2.0"}'::jsonb
+     FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0')
+     ORDER BY COALESCE(record->>'undoneAt', record->>'recordedAt') DESC, key LIMIT 1
+     ON CONFLICT (key) DO NOTHING;
+   DELETE FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0');`,
 ];
-
-/** A change to what systems offer that can't be made as asked. The message is safe to show. */
-export class OfferConflict extends Error {}
 
 /** Check-in events kept for pairing probes; older ones are pruned. */
 const CHECK_IN_KEEP = 2000;
@@ -359,22 +386,26 @@ export class Store {
   async overlaySeeded() { return (await this.getValue<boolean>('overlay.seeded')) === true; }
 
   /** Seed the overlay, and curated systems' lists given as entry labels (overlay.json's `curated`). */
-  async seedOverlay(entries: OverlayInput[], revision: number, curated: Record<string, string[]> = {}) {
+  async seedOverlay(entries: OverlayInput[], revision: number, curated: Record<string, string[]> = {}, retirements: ModelRetirement[] = []) {
     const at = new Date();
     await this.db.transaction(async tx => {
       await tx.query('DELETE FROM overlay');
       await tx.query('DELETE FROM curated_systems');
       const ids = new Map<string, number>();
       for (const [i, e] of entries.entries()) {
-        const r = await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-          [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at]);
+        const r = await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at, local_model)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+          [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at, e.localModel ?? null]);
         ids.set(sightingKey(e.label), r.rows[0].id);
       }
       for (const [system, labels] of Object.entries(curated)) {
         const list = labels.map(l => ids.get(sightingKey(l)));
         if (list.some(id => id === undefined)) throw new Error(`curated ${system}: unknown overlay label in ${JSON.stringify(labels)}`);
         await tx.query('INSERT INTO curated_systems (system, entries, updated_at) VALUES ($1, $2, $3)', [system, JSON.stringify(list), at]);
+      }
+      for (const retirement of retirements) {
+        await tx.query('INSERT INTO model_retirements (key, record) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING',
+          [modelKey(retirement), JSON.stringify(retirement)]);
       }
       await setValueIn(tx, 'overlay.revision', revision);
       await setValueIn(tx, 'overlay.seeded', true);
@@ -389,38 +420,104 @@ export class Store {
 
   async getOverlay(id: number) { return (await this.listOverlay()).find(e => e.id === id) ?? null; }
 
+  async listRetirements({ includeUndone = false } = {}) {
+    const { rows } = await this.db.query<{ key: string; record: ModelRetirement }>('SELECT key, record FROM model_retirements ORDER BY key');
+    return new Map(rows.filter(r => includeUndone || !r.record.undoneAt).map(r => [r.key, r.record]));
+  }
+
+  async retireModel(id: number, details: { effectiveOn: string | null; note: string | null }, lookup: (id: string) => TableModel | undefined) {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const row = (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
+      if (!row) return null;
+      const entry = rowToOverlay(row);
+      const key = modelKey(entry);
+      const previous = (await tx.query<{ record: ModelRetirement }>('SELECT record FROM model_retirements WHERE key = $1', [key])).rows[0]?.record;
+      const version = (await new Store(tx).overlayRevision()) + 1;
+      const record: ModelRetirement = { ...details, label: previous?.label ?? entry.label, model: entry.model,
+        ...(entry.localModel ? { localModel: entry.localModel } : {}), version,
+        snapshot: previous?.snapshot ?? (entry.model ? lookup(entry.model)
+          ?? { id: entry.model, provider: entry.model.split('/')[0], name: entry.label } : null),
+        recordedAt: previous && !previous.undoneAt ? previous.recordedAt : new Date().toISOString() };
+      const released = record.snapshot?.released;
+      if (record.effectiveOn && released && /^\d{4}-\d{2}-\d{2}$/.test(released) && record.effectiveOn < released) {
+        throw new RetiredModelError('The effective retirement date predates this model’s release.');
+      }
+      await tx.query('INSERT INTO model_retirements (key, record) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET record = EXCLUDED.record',
+        [key, JSON.stringify(record)]);
+      await bumpRevision(tx);
+      return record;
+    });
+  }
+
+  async undoModelRetirement(id: number, version: string) {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const row = (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
+      if (!row) return null;
+      const key = modelKey(rowToOverlay(row));
+      const previous = (await tx.query<{ record: ModelRetirement }>('SELECT record FROM model_retirements WHERE key = $1', [key])).rows[0]?.record;
+      if (previous && String(previous.version ?? previous.recordedAt) !== version) {
+        throw new RetiredModelError('This retirement changed. Reload the catalog before undoing it.');
+      }
+      if (!previous || previous.undoneAt) return previous ?? null;
+      const record = { ...previous, undoneAt: new Date().toISOString() };
+      await tx.query('UPDATE model_retirements SET record = $1 WHERE key = $2', [JSON.stringify(record), key]);
+      await bumpRevision(tx);
+      return record;
+    });
+  }
+
+  async listOfferRemovals(system: string) {
+    return (await this.db.query<{ record: OfferRemoval }>('SELECT record FROM offer_removals WHERE system = $1 ORDER BY id DESC LIMIT 100',
+      [system])).rows.map(r => r.record);
+  }
+
   /**
    * Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. Naming a curated
-   * system in the entry's `systems` adds the entry to that system's list. `check` sees the saved entry's id
-   * and the curated lists afterwards, and throws to refuse the save.
+   * system in the entry's `systems` adds the entry to that system's list.
    */
-  async saveOverlay(input: OverlayInput, id?: number,
-    check?: (id: number, curated: Map<string, Set<number>>) => void): Promise<OverlayEntry> {
+  async saveOverlay(input: OverlayInput, id?: number, effectiveOn: string | null = null): Promise<OverlayEntry> {
     const key = sightingKey(input.label);
     const rowId = await this.db.transaction(async tx => {
       // Every overlay write takes the revision row first, so it can't interleave with setOffers.
       await lockRevision(tx, 'overlay.revision');
       const clash = (await tx.query<{ id: number }>('SELECT id FROM overlay WHERE label_key = $1', [key])).rows[0];
       if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
-      const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date()];
+      const retirements = await new Store(tx).listRetirements();
+      const previousRow = id === undefined ? null : (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
+      const previous = previousRow ? rowToOverlay(previousRow) : null;
+      const localModel = input.local ? (input.localModel === undefined ? previous?.localModel ?? null : input.localModel) : null;
+      const updated = { ...input, localModel };
+      if (retirements.has(modelKey(updated)) || (previous && retirements.has(modelKey(previous)))) {
+        throw new RetiredModelError('Retired models remain in the historical catalog.');
+      }
+      const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date(), localModel];
       let rid = id;
       if (id === undefined) {
         const position = ((await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1) + 1;
-        rid = (await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, position)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...args, position])).rows[0].id;
+        rid = (await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, local_model, position)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, [...args, position])).rows[0].id;
       } else {
-        await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6, updated_at = $7
-          WHERE id = $8`, [...args, id]);
+        await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6,
+          updated_at = $7, local_model = $8 WHERE id = $9`, [...args, id]);
       }
       const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
         .map(row => [row.system, new Set(row.entries)]));
+      if (previous) {
+        const identityChanged = modelKey(previous) !== modelKey(updated);
+        for (const system of new Set([...previous.systems, ...curated.keys()])) {
+          if (isOffered(system, previous, curated) && (identityChanged || !isOffered(system, { ...updated, id: previous.id }, curated))) {
+            await recordOfferRemoval(tx, system, previous, effectiveOn, new Date());
+          }
+        }
+      }
       for (const system of input.systems) {
         const list = curated.get(system);
         if (!list || list.has(rid!)) continue;
         list.add(rid!);
         await tx.query('UPDATE curated_systems SET entries = $1, updated_at = $2 WHERE system = $3', [JSON.stringify([...list]), new Date(), system]);
       }
-      check?.(rid!, curated);
       await bumpRevision(tx);
       return rid!;
     });
@@ -434,42 +531,41 @@ export class Store {
   }
 
   /**
-   * Set what one system offers. Curated: exactly `ids`. Open: every general entry, and of the system-specific
-   * entries, those in `ids` (the system is added to or removed from each one's own list). `check` sees the
-   * resulting overlay and curated lists and throws to refuse the change. Bumps the overlay revision.
+   * Set what one system offers. A curated list overrides the model-by-model assignments.
+   * In open mode, update those assignments without changing any other system.
    */
-  async setOffers(system: string, mode: 'open' | 'curated', ids: number[],
-    check: (entries: OverlayEntry[], curated: Map<string, Set<number>>) => void) {
+  async setOffers(system: string, mode: 'open' | 'curated', ids: number[], effectiveOn: string | null = null) {
     await this.db.transaction(async tx => {
       await lockRevision(tx, 'overlay.revision');
       const entries = (await tx.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(rowToOverlay);
-      const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
-        .map(row => [row.system, new Set(row.entries)]));
       const known = new Set(entries.map(e => e.id));
       const unknown = ids.filter(id => !known.has(id));
       if (unknown.length) throw new Error(`unknown overlay entries: ${unknown.join(', ')}`);
       const want = new Set(ids);
-      const changed: OverlayEntry[] = [];
-      if (mode === 'curated') curated.set(system, want);
-      else {
-        curated.delete(system);
-        for (const e of entries) {
-          if (!e.systems.length) continue;
-          const has = e.systems.includes(system);
-          if (has === want.has(e.id)) continue;
-          e.systems = has ? e.systems.filter(s => s !== system) : [...e.systems, system];
-          changed.push(e);
-        }
-        // An empty list would make a system-specific entry general, offered everywhere: never by unticking.
-        const emptied = changed.filter(e => !e.systems.length);
-        if (emptied.length) {
-          throw new OfferConflict(`${emptied.map(e => '"' + e.label + '"').join(', ')} would be offered to every system, not none. ` +
-            'Offer it to another system first, or delete it.');
+      const at = new Date();
+      const scoped = new Store(tx);
+      const retirements = await scoped.listRetirements();
+      const curated = await scoped.listCurated();
+      if (entries.some(e => want.has(e.id) && retirements.has(modelKey(e)))) {
+        throw new RetiredModelError('Retired models cannot be offered in a picker.');
+      }
+      for (const e of entries) {
+        if (retirements.has(modelKey(e))) {
+          // Retain hidden assignments from either prior mode so undo can restore them.
+          if (mode === 'curated' && isOffered(system, e, curated)) want.add(e.id);
+        } else if (isOffered(system, e, curated) && !want.has(e.id)) {
+          await recordOfferRemoval(tx, system, e, effectiveOn, at);
         }
       }
-      check(entries, curated);
-      const at = new Date();
-      for (const e of changed) await tx.query('UPDATE overlay SET systems = $1, updated_at = $2 WHERE id = $3', [JSON.stringify(e.systems), at, e.id]);
+      if (mode === 'open') {
+        for (const e of entries) {
+          if (retirements.has(modelKey(e))) continue;
+          const has = e.systems.includes(system);
+          if (has === want.has(e.id)) continue;
+          const systems = has ? e.systems.filter(s => s !== system) : [...e.systems, system];
+          await tx.query('UPDATE overlay SET systems = $1, updated_at = $2 WHERE id = $3', [JSON.stringify(systems), at, e.id]);
+        }
+      }
       if (mode === 'curated') {
         await tx.query(`INSERT INTO curated_systems (system, entries, updated_at) VALUES ($1, $2, $3)
           ON CONFLICT (system) DO UPDATE SET entries = EXCLUDED.entries, updated_at = EXCLUDED.updated_at`, [system, JSON.stringify([...want]), at]);
@@ -483,6 +579,17 @@ export class Store {
   async deleteOverlay(id: number) {
     return this.db.transaction(async tx => {
       await lockRevision(tx, 'overlay.revision');
+      const row = (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
+      if (!row) return false;
+      const entry = rowToOverlay(row);
+      const scoped = new Store(tx);
+      if ((await scoped.listRetirements()).has(modelKey(entry))) {
+        throw new RetiredModelError('Retired models remain in the historical catalog.');
+      }
+      const curated = await scoped.listCurated();
+      for (const system of new Set([...entry.systems, ...curated.keys()])) {
+        if (isOffered(system, entry, curated)) await recordOfferRemoval(tx, system, entry, null, new Date());
+      }
       const r = await tx.query('DELETE FROM overlay WHERE id = $1', [id]);
       if (r.rowCount) {
         // Curated lists drop the entry too.
@@ -504,7 +611,8 @@ export class Store {
       let clients = null;
       if (await store.overlaySeeded()) {
         await lockRevision(tx, 'overlay.revision');
-        overlay = { entries: await store.listOverlay(), curated: await store.listCurated(), revision: await store.overlayRevision() };
+        overlay = { entries: await store.listOverlay(), curated: await store.listCurated(),
+          retirements: await store.listRetirements({ includeUndone: true }), revision: await store.overlayRevision() };
       }
       if (await store.clientRulesSeeded()) {
         await lockRevision(tx, 'clients.revision');
@@ -534,6 +642,11 @@ async function setValueIn(db: Db, key: string, value: unknown) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
 }
 
+async function recordOfferRemoval(db: Db, system: string, entry: OverlayEntry, effectiveOn: string | null, at: Date) {
+  const record: OfferRemoval = { label: entry.label, model: entry.model, recordedAt: at.toISOString(), effectiveOn };
+  await db.query('INSERT INTO offer_removals (system, record) VALUES ($1, $2)', [system, JSON.stringify(record)]);
+}
+
 /** Lock a revision row for the rest of the transaction, creating it when missing. */
 async function lockRevision(db: Db, key: string) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, '0']);
@@ -548,6 +661,7 @@ async function bumpRevision(db: Db, key = 'overlay.revision') {
 function rowToOverlay(r: Record<string, unknown>): OverlayEntry {
   return {
     id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === true,
+    ...((r.local_model as string | null) ? { localModel: r.local_model as string } : {}),
     systems: r.systems as string[], note: (r.note as string | null) ?? null, updatedAt: iso(r.updated_at)!,
   };
 }

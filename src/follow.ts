@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { ClientFingerprint, MatchTable } from './rules/table.js';
-import type { Store } from './store.js';
-import { servedSystems, unoffered } from './offers.js';
+import type { ClientFingerprint, MatchTable, ModelAlias, TableModel } from './rules/table.js';
+import { modelKey, type Store } from './store.js';
+import { servedSystems } from './offers.js';
 
 /**
  * Follows generative-systems on terminology-mcp as subscriber `provenance-mcp` (terminology-mcp
@@ -17,7 +17,6 @@ interface StateTerm {
 }
 interface StateSet { scheme: string; slug: string; members?: string[] }
 interface Snapshot { log: string; version: number; terms: StateTerm[]; sets?: StateSet[] }
-export interface OfferRecovery { log: string; version: number; labels: string[] }
 interface Change { n: number; kind: string; terms: string[]; before?: { slug?: string; scheme?: string } | null;
   after?: { slug?: string } | null; beforeTerms?: { id: string; slug: string; depth?: number; scheme?: string }[];
   afterTerms?: { id: string; slug: string }[] }
@@ -62,14 +61,6 @@ function holdFor(change: Change, snapshot: Snapshot | null): FollowStatus['block
   return null;
 }
 
-export class UnofferedModels extends Error {
-  constructor(readonly recovery: OfferRecovery) {
-    super(`No remaining system offers ${recovery.labels.map(label => JSON.stringify(label)).join(', ')}.`);
-  }
-}
-
-export class StaleOfferRecovery extends Error {}
-
 export class Follower {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
@@ -87,15 +78,12 @@ export class Follower {
    * After the owner has dealt with a held change (coordinated it, or decided provenance-mcp should take it),
    * accept the current scheme state and clear the hold.
    */
-  resolveHold(recovery?: OfferRecovery) {
+  resolveHold() {
     return this.serialize(async () => {
       const status = await this.status();
       const snap = await this.snapshot();
-      if (recovery && (recovery.log !== snap.log || recovery.version !== snap.version)) {
-        throw new StaleOfferRecovery('Terminology changed. Review the held update again.');
-      }
       const reset = !!status.log && status.log !== snap.log;
-      const accepted = await this.applySnapshot(snap, status, reset, recovery?.labels);
+      const accepted = await this.applySnapshot(snap, status, reset);
       await this.reportProgress(accepted);
       return accepted;
     });
@@ -120,30 +108,42 @@ export class Follower {
     });
   }
 
-  private async buildTable(snapshot: Snapshot | null, allowedUnoffered?: string[]) {
+  private async buildTable(snapshot: Snapshot | null) {
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
     let table: MatchTable = snapshot
       ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
           sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
       : base;
     const { overlay, clients } = await this.opts.store.tableSettings();
+    const slugs = table.systems.map(x => x.slug);
+    const catalog = overlay?.entries ?? base.modelAliases ?? base.overlay;
+    const alias = (entry: ModelAlias): ModelAlias => {
+      const { label, model, local, localModel } = entry;
+      const record = overlay?.retirements.get(modelKey(entry));
+      const retired = record?.undoneAt ? undefined : record ?? entry.retirement;
+      return { label, model, ...(local ? { local: true } : {}), ...(localModel ? { localModel } : {}),
+        ...(retired ? { retirement: { effectiveOn: retired.effectiveOn, recordedAt: retired.recordedAt } } : {}) };
+    };
+    const offers = overlay
+      ? overlay.entries.map(e => ({ ...alias(e), systems: servedSystems(e, overlay.curated, slugs) }))
+      : base.overlay.map(e => ({ ...alias(e), systems: slugs.filter(slug => e.systems?.includes(slug)) }));
+    let models = base.models;
     if (overlay) {
-      const { curated, entries, revision } = overlay;
-      const slugs = table.systems.map(x => x.slug);
-      const orphans = unoffered(entries, curated, slugs);
-      if (snapshot && allowedUnoffered && orphans.some(e => !allowedUnoffered.includes(e.label))) {
-        throw new UnofferedModels({ log: snapshot.log, version: snapshot.version, labels: orphans.map(e => e.label) });
+      const byId = new Map<string, TableModel>(base.models.map(({ retirement: _retirement, ...model }) => [model.id.toLowerCase(), model]));
+      for (const retired of overlay.retirements.values()) {
+        if (!retired.model) continue;
+        const id = retired.model.toLowerCase();
+        const model = byId.get(id) ?? retired.snapshot;
+        if (model) {
+          const { retirement: _prior, ...rest } = model;
+          byId.set(id, retired.undoneAt ? rest
+            : { ...rest, retirement: { effectiveOn: retired.effectiveOn, recordedAt: retired.recordedAt } });
+        }
       }
-      // A recovery or an older snapshot may leave some entries without offers. Keep their
-      // database rows editable and omit them from the served match table.
-      const hidden = new Set(orphans.map(e => e.id));
-      table = { ...table,
-        overlay: entries.filter(e => !hidden.has(e.id)).map(e => {
-          const systems = servedSystems(e, curated, slugs);
-          return { label: e.label, model: e.model, ...(e.local ? { local: true } : {}), ...(systems.length ? { systems } : {}) };
-        }),
-        sources: { ...table.sources, overlay: { revision, source: 'service' } } };
+      models = [...byId.values()];
     }
+    table = { ...table, schema: 2, models, modelAliases: catalog.map(alias), overlay: offers.filter(e => e.systems.length && !e.retirement),
+      ...(overlay ? { sources: { ...table.sources, overlay: { revision: overlay.revision, source: 'service' } } } : {}) };
     if (clients) {
       table = { ...table, clients: clients.entries.map(e => stripNote(e.rule)),
         sources: { ...table.sources, clients: { revision: clients.revision, source: 'service' } } };
@@ -161,8 +161,8 @@ export class Follower {
     return true;
   }
 
-  private async applySnapshot(snapshot: Snapshot, previous: FollowStatus, reset: boolean, allowedUnoffered: string[] = []) {
-    this.publish(await this.buildTable(snapshot, allowedUnoffered));
+  private async applySnapshot(snapshot: Snapshot, previous: FollowStatus, reset: boolean) {
+    this.publish(await this.buildTable(snapshot));
     const status: FollowStatus = { ...previous, log: snapshot.log, through: snapshot.version, blocked: null,
       lastTick: new Date().toISOString(), lastError: null };
     await this.opts.store.setValues({
@@ -218,7 +218,6 @@ export class Follower {
     const store = this.opts.store;
     let status: FollowStatus | undefined;
     let head: { log: string; version: number } | undefined;
-    let candidateVersion: number | undefined;
     let reset = false;
     try {
       status = await this.status();
@@ -235,9 +234,7 @@ export class Follower {
       if (hold) {
         status = { ...status, blocked: hold };
       } else if (!head || reset || changes.length || !Array.isArray(previous?.sets) || status.blocked) {
-        const candidate = await this.snapshot(head);
-        candidateVersion = candidate.version;
-        status = await this.applySnapshot(candidate, status, reset);
+        status = await this.applySnapshot(await this.snapshot(head), status, reset);
       } else {
         status = { ...status, through: head.version };
       }
@@ -246,16 +243,8 @@ export class Follower {
       await this.reportProgress(status);
     } catch (error) {
       if (status) {
-        if (error instanceof UnofferedModels && candidateVersion !== undefined) {
-          const blocked = { at: candidateVersion, code: 'unoffered-models', reason: error.message };
-          status = { ...status, blocked };
-        }
         await store.setValue('follow.status', { ...status, lastTick: new Date().toISOString(), lastError: String(error) })
           .catch(e => console.error(JSON.stringify({ message: 'follow status write failed', error: String(e) })));
-        if (error instanceof UnofferedModels && !reset) {
-          await this.reportProgress(status)
-            .catch(e => console.error(JSON.stringify({ message: 'follow progress report failed', error: String(e) })));
-        }
       } else {
         console.error(JSON.stringify({ message: 'follow status read failed', error: String(error) }));
       }

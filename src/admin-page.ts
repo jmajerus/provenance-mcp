@@ -44,12 +44,45 @@ export const ADMIN_PAGE = `<!doctype html>
   .review-panel { padding: 8px 12px; background: var(--soft); }
   .review-panel .bar { align-items: end; }
   .evidence { overflow-wrap: anywhere; margin: 0 0 12px; }
+  .offer-layout { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .offer-navigator { position: sticky; top: 8px; display: flex; flex-direction: column; max-height: calc(100vh - 16px); min-height: 0; }
+  .offer-navigator label { margin-bottom: 8px; }
+  .offer-navigator ul { list-style: none; overflow-y: auto; margin: 0; padding: 3px; }
+  .offer-navigator li + li { margin-top: 2px; }
+  .offer-system { width: 100%; border: 0; border-inline-start: 3px solid transparent; border-radius: 4px;
+    background: var(--bg); color: var(--fg); font: inherit; text-align: start; padding: 6px 8px; cursor: pointer; }
+  .offer-system:hover, .offer-system[aria-current="true"] { background: var(--soft); }
+  .offer-system[aria-current="true"] { border-inline-start-color: var(--accent); }
+  .offer-system strong { display: block; font-weight: 600; }
+  .offer-system small { color: var(--muted); }
+  #offer-sidebar-count { margin: 0 0 6px; font-size: 12px; }
   #offer-toolbar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 8px 0; }
-  #offer-toolbar fieldset { display: flex; gap: 8px; border: 0; padding: 0; margin: 0; }
+  #offer-toolbar h2 { margin: 0; font-size: 17px; }
+  #offer-toolbar .toolbar { margin: 8px 0 0; }
+  #offer-bulk { position: relative; padding: 5px 0; }
+  #offer-bulk .bar { position: absolute; min-width: max-content; padding: 8px; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; }
+  .picker-options { display: grid; gap: 8px; }
+  .picker-option { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .picker-option-head, .picker-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .picker-option-head .bar, .picker-model .bar { margin: 0 0 0 auto; }
+  .picker-option-head small, .picker-model small { display: block; }
+  .picker-option details { margin-top: 8px; }
+  .picker-models { list-style: none; padding: 0; margin: 6px 0 0; }
+  .picker-model { padding: 6px 0; border-top: 1px solid var(--line); }
+  .picker-model button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
+  dialog { color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 18px; width: min(440px, 90vw); }
+  dialog::backdrop { background: #0006; }
+  dialog h2 { margin-top: 0; }
+  dialog label { margin-top: 10px; }
+  #offer-change-summary { margin: 8px 0 12px; padding: 8px 12px; background: var(--soft); border-radius: 6px; }
   @media (max-width: 760px) {
     nav { flex-wrap: wrap; }
     .workbench.editing { grid-template-columns: minmax(0, 1fr); }
     .editor { position: static; grid-row: 1; max-height: none; }
+    .offer-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .offer-navigator { position: static; max-height: none; }
+    .offer-navigator ul { max-height: 13rem; }
   }
   h2 { font-size: 15px; margin: 18px 0 8px; }
   p.help { color: var(--muted); margin: 4px 0 12px; max-width: 70ch; }
@@ -74,7 +107,9 @@ export const ADMIN_PAGE = `<!doctype html>
   .bar.tight { flex-wrap: nowrap; gap: 4px; margin: 0; }
   #toast { position: fixed; bottom: 16px; right: 16px; padding: 10px 14px; border-radius: 8px; background: var(--fg);
     color: var(--bg); opacity: 0; transition: opacity .2s; max-width: 50ch; }
-  #toast.show { opacity: 1; } #toast.bad { background: var(--bad); color: #fff; }
+  #toast { pointer-events: none; z-index: 2; }
+  #toast.show { opacity: 1; pointer-events: auto; } #toast.bad { background: var(--bad); color: #fff; }
+  #toast button { margin-inline-start: 10px; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
   dt { color: var(--muted); } dd { margin: 0; }
   .muted { color: var(--muted); }
@@ -82,8 +117,6 @@ export const ADMIN_PAGE = `<!doctype html>
   .seg button { border: 0; background: var(--bg); color: var(--muted); font: inherit; padding: 5px 14px; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--soft); color: var(--fg); font-weight: 600; }
   label.inline { flex-direction: row; align-items: center; gap: 5px; font-size: 14px; color: var(--fg); }
-  tr.group td { background: var(--soft); font-weight: 600; font-size: 12px; color: var(--muted); }
-  tr.off td:not(:first-child) { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -100,16 +133,23 @@ export const ADMIN_PAGE = `<!doctype html>
 </header>
 <main>
 <section id="models">
-  <div class="seg" role="group" aria-label="Model view"><button type="button" data-view="by-model" aria-pressed="true">By model</button><button type="button" data-view="by-system" aria-pressed="false">By system</button></div>
-  <div id="by-model">
+  <div class="seg" role="group" aria-label="Model view">
+    <button type="button" data-view="by-system" aria-pressed="true">By system</button>
+    <button type="button" data-view="by-model" aria-pressed="false">By model</button>
+  </div>
+  <div id="by-model" hidden>
     <div class="toolbar">
-      <label>Search picker models <input id="overlay-search" type="search" placeholder="Label or model ID"></label>
+      <label>Search models <input id="overlay-search" type="search" placeholder="Label or model ID"></label>
+      <div class="seg" role="group" aria-label="Model lifecycle">
+        <button type="button" data-model-status="current" aria-pressed="true">Current</button>
+        <button type="button" data-model-status="retired" aria-pressed="false">Retired</button>
+      </div>
       <button class="act primary" type="button" id="overlay-add">Add model</button>
       <span class="muted" id="overlay-rev"></span>
       <a class="end" href="/api/overlay/export">Export overlay.json</a>
     </div>
     <div class="workbench" id="overlay-workbench">
-      <div class="table-scroll"><table><thead><tr><th>Label</th><th>Model</th><th>Offered to</th><th>Note</th><th>Actions</th></tr></thead><tbody id="overlay-rows"></tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th>Label</th><th>Model</th><th id="overlay-offer-heading">Offered to</th><th>Note</th><th>Actions</th></tr></thead><tbody id="overlay-rows"></tbody></table></div>
       <form class="editor" id="overlay-form" aria-labelledby="overlay-title" hidden>
         <h2 id="overlay-title">Add model</h2>
         <input type="hidden" name="id">
@@ -117,7 +157,7 @@ export const ADMIN_PAGE = `<!doctype html>
         <label class="inline"><input type="checkbox" name="local"> Local model without a models.dev ID</label>
         <label id="overlay-model-field">models.dev ID <input name="model" list="model-options" placeholder="Search by name or ID" autocomplete="off"></label>
         <datalist id="model-options"></datalist>
-        <label>Specific systems <input name="systems" list="system-options" placeholder="Leave blank for general offers"></label>
+        <label>Available in systems <input name="systems" list="system-options" placeholder="Leave blank for credit matching only"></label>
         <label>Note <textarea name="note" maxlength="500" rows="2"></textarea></label>
         <p class="editor-error" id="overlay-error" role="alert" hidden></p>
         <div class="bar"><button class="act primary" type="submit" id="overlay-save">Add model</button>
@@ -125,28 +165,75 @@ export const ADMIN_PAGE = `<!doctype html>
       </form>
     </div>
   </div>
-  <div id="by-system" hidden>
-    <div class="toolbar" id="offer-toolbar">
-      <label>System <select id="offer-system"></select></label>
-      <fieldset aria-label="Offer mode">
-        <label class="inline"><input type="radio" name="offer-mode" value="open"> Open</label>
-        <label class="inline"><input type="radio" name="offer-mode" value="curated"> Curated</label>
-      </fieldset>
-      <label id="offer-search-field" hidden>Search models <input id="offer-search" type="search" placeholder="Label or model ID"></label>
-      <button class="act end" type="button" id="offer-suggest" hidden></button>
-      <button class="act" type="button" id="offer-all" hidden>Select every model</button>
-      <button class="act" type="button" id="offer-none" hidden>Clear selection</button>
-      <button class="act primary" type="button" id="offer-save" disabled>Save changes</button>
-      <span class="muted" id="offer-status" role="status"></span>
+  <div id="by-system" class="offer-layout">
+    <aside class="offer-navigator" aria-label="Systems">
+      <label>Find a system <input id="offer-system-search" type="search" placeholder="Name or provider"></label>
+      <p class="muted" id="offer-sidebar-count" role="status"></p>
+      <ul id="offer-system-list" aria-label="Systems and their saved offers"></ul>
+    </aside>
+    <div id="offer-editor" role="region" aria-labelledby="offer-title">
+      <div id="offer-toolbar">
+        <h2 id="offer-title" tabindex="-1">Picker offers</h2>
+        <div class="toolbar" id="offer-actions" hidden>
+          <button class="act" type="button" id="offer-mode">Edit offer list</button>
+          <label id="offer-search-field" hidden>Search all models <input id="offer-search" type="search" placeholder="Vendor, label, or model ID"></label>
+          <button class="act" type="button" id="offer-catalog-toggle" aria-controls="offer-options" hidden>Show other vendors</button>
+          <button class="act" type="button" id="offer-suggest" hidden></button>
+          <button class="act primary" type="button" id="offer-apply-suggestions" hidden disabled>Apply changes to draft</button>
+          <button class="act" type="button" id="offer-close-suggestions" hidden>Cancel review</button>
+          <details id="offer-bulk" hidden>
+            <summary>More actions</summary>
+            <div class="bar">
+              <button class="act" type="button" id="offer-all">Include every model</button>
+              <button class="act" type="button" id="offer-none">Clear custom list</button>
+            </div>
+          </details>
+          <button class="act primary" type="button" id="offer-save" disabled>Save changes</button>
+          <button class="act" type="button" id="offer-discard" hidden>Discard changes</button>
+          <span class="muted" id="offer-status" role="status"></span>
+        </div>
+      </div>
+      <p class="editor-error" id="offer-error" role="alert" hidden></p>
+      <div id="offer-content" hidden>
+        <p class="help" id="offer-mode-help"></p>
+        <div id="offer-change-summary" role="status" hidden></div>
+        <label id="offer-removed-on-field" hidden>Effective removal date (optional)
+          <input id="offer-removed-on" type="date">
+        </label>
+        <div class="picker-options" id="offer-options"></div>
+        <div class="picker-option" id="offer-suggestions" aria-labelledby="offer-suggestions-title" hidden>
+          <h3 id="offer-suggestions-title" tabindex="-1"></h3>
+          <p class="help">Include the models this system offers. Deselect any it no longer offers.</p>
+          <div id="offer-review-current" hidden>
+            <h4 id="offer-current-models-title">Current offers</h4>
+            <ul class="picker-models" id="offer-current-models" aria-labelledby="offer-current-models-title"></ul>
+          </div>
+          <div id="offer-review-new" hidden>
+            <h4 id="offer-new-models-title"></h4>
+            <button class="act" type="button" id="offer-select-suggestions">Select all new suggestions</button>
+            <ul class="picker-models" id="offer-suggested-models" aria-labelledby="offer-new-models-title"></ul>
+          </div>
+        </div>
+        <details id="offer-history" hidden>
+          <summary>Offer removal history</summary>
+          <ul class="picker-models" id="offer-removal-history"></ul>
+        </details>
+      </div>
     </div>
-    <p class="help" id="offer-mode-help"></p>
-    <p class="editor-error" id="offer-error" role="alert" hidden></p>
-    <div class="table-scroll"><table><thead><tr><th>Offer</th><th>Label</th><th>Model</th><th>Scope</th></tr></thead><tbody id="offer-rows"></tbody></table></div>
-    <details id="offer-inherited">
-      <summary id="offer-inherited-count">Inherited models</summary>
-      <ul id="offer-inherited-list"></ul>
-    </details>
   </div>
+    <dialog id="retirement-dialog" aria-labelledby="retirement-title">
+      <form id="retirement-form">
+        <h2 id="retirement-title">Retire model</h2>
+        <p class="help">Retirement removes this model from every picker. Existing credits can still resolve it.</p>
+        <label>Effective date (optional) <input name="effectiveOn" type="date"></label>
+        <label>Retirement note (optional) <textarea name="note" maxlength="500" rows="2"></textarea></label>
+        <p class="editor-error" id="retirement-error" role="alert" hidden></p>
+        <div class="bar">
+          <button class="act primary" type="submit" id="retirement-save">Retire model</button>
+          <button class="act" type="button" id="retirement-cancel">Cancel</button>
+        </div>
+      </form>
+    </dialog>
 </section>
 
 <section id="sightings" hidden>
@@ -240,12 +327,18 @@ const el = (tag, props = {}, ...kids) => {
   for (const kid of kids) if (kid !== null && kid !== undefined) n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return n;
 };
-const toast = (msg, bad) => { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
-  clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, bad ? 6000 : 2500); };
+function toast(msg, bad, action) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toast.t);
+  if (action) t.append(el('button', { type: 'button', class: 'act', text: action.label, onclick: action.run }));
+  toast.t = setTimeout(() => { t.className = ''; t.replaceChildren(); }, action ? 20_000 : bad ? 6000 : 2500);
+}
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(body.error || ('HTTP ' + res.status)), { details: body });
+  if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
   return body;
 }
 const showError = (target, message = '') => { target.textContent = message; target.hidden = !message; };
@@ -285,11 +378,15 @@ async function loadSystems() {
 const form = $('#overlay-form');
 let modelEntries = [];
 let modelTrigger = null;
+let modelStatus = 'current';
+let retirementEntry;
+let retirementFromSystem = false;
 
 function closeModelEditor() {
   form.hidden = true;
   $('#overlay-workbench').classList.remove('editing');
-  if (modelTrigger?.isConnected) modelTrigger.focus();
+  if (modelTrigger?.isConnected && !modelTrigger.hidden) modelTrigger.focus();
+  else if (modelStatus === 'retired') $('[data-model-status=retired]').focus();
   else $('#overlay-add').focus();
 }
 function showModelEditor(entry, trigger) {
@@ -355,23 +452,143 @@ form.addEventListener('submit', async e => {
   finally { save.disabled = false; }
 });
 function offeredText(to) {
-  if (!to) return el('span', { class: 'muted', text: 'Every system' });
-  if (!to.length) return pill('No pickers', 'local');
+  if (!to.length) return el('span', { class: 'muted', text: 'No recorded offers' });
   const missing = systems.map(x => x.slug).filter(x => !to.includes(x));
   return missing.length && missing.length < to.length
     ? el('span', { text: 'Every system except ' + missing.map(systemLabel).join(', ') })
     : el('span', { text: to.map(systemLabel).join(', ') });
 }
+function showModelStatus(status) {
+  modelStatus = status;
+  for (const button of document.querySelectorAll('[data-model-status]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.modelStatus === status));
+  }
+  $('#overlay-offer-heading').textContent = status === 'retired' ? 'Retirement' : 'Offered to';
+  $('#overlay-add').hidden = status === 'retired';
+  renderModels();
+}
+for (const button of document.querySelectorAll('[data-model-status]')) {
+  button.addEventListener('click', () => showModelStatus(button.dataset.modelStatus));
+}
+const retirementDialog = $('#retirement-dialog');
+const retirementForm = $('#retirement-form');
+function sameCatalogModel(first, second) {
+  if (first.model) return first.model.toLowerCase() === second.model?.toLowerCase();
+  if (first.localModel) return !second.model && first.localModel === second.localModel;
+  return first.id === second.id;
+}
+function showRetirement(entry, fromSystem = false) {
+  const editing = !form.hidden && modelEntries.find(model => model.id === Number(form.id.value));
+  if (editing && sameCatalogModel(entry, editing) && !confirm('Retiring this model will discard its open edit. Continue?')) return;
+  retirementEntry = entry;
+  retirementFromSystem = fromSystem;
+  const action = entry.retirement ? 'Edit retirement' : 'Retire model';
+  $('#retirement-title').textContent = action + ' · ' + entry.label;
+  $('#retirement-save').textContent = entry.retirement ? 'Save retirement' : 'Retire model';
+  retirementForm.effectiveOn.value = entry.retirement?.effectiveOn ?? '';
+  retirementForm.note.value = entry.retirement?.note ?? '';
+  showError($('#retirement-error'));
+  retirementDialog.showModal();
+}
+function retirementButton(entry, fromSystem) {
+  return el('button', { type: 'button', class: 'act danger', text: 'Retire', 'aria-label': 'Retire ' + entry.label,
+    onclick: () => showRetirement(entry, fromSystem) });
+}
+function applyRetirement(entry, retirement) {
+  const identity = { ...retirement, id: entry.id };
+  const matches = candidate => sameCatalogModel(identity, candidate);
+  const editing = !form.hidden && modelEntries.find(model => model.id === Number(form.id.value));
+  if (editing && matches(editing)) closeModelEditor();
+  const archive = candidate => matches(candidate) ? { ...candidate, retirement, offeredTo: [] } : candidate;
+  modelEntries = modelEntries.map(archive);
+  if (offerCatalog) offerCatalog.entries = offerCatalog.entries.map(archive);
+  if (!offerState) return;
+  const st = offerState;
+  const wasReviewing = st.reviewingSuggestions;
+  const affected = new Set(st.entries.filter(matches).map(e => e.id));
+  const draft = [...affected].filter(id => st.saved.has(id) !== st.ticked.has(id)).map(id => [id, st.ticked.has(id)]);
+  const review = st.reviewingSuggestions
+    ? [...affected].filter(id => st.ticked.has(id) !== st.reviewOffers.has(id)).map(id => [id, st.reviewOffers.has(id)]) : [];
+  st.entries = st.entries.filter(e => !affected.has(e.id));
+  st.info.offered = st.info.offered.filter(id => !affected.has(id));
+  if (st.info.suggested) st.info.suggested = st.info.suggested.filter(id => !affected.has(id));
+  for (const id of affected) {
+    st.saved.delete(id);
+    st.ticked.delete(id);
+    st.reviewOffers?.delete(id);
+  }
+  if (!st.saved.size && !st.ticked.size && !st.info.suggested?.length) st.reviewingSuggestions = false;
+  return { state: st, draft, review, closedReview: wasReviewing && !st.reviewingSuggestions };
+}
+async function undoRetirement(entry, retirement, checkpoint) {
+  try {
+    const current = '/api/overlay/' + entry.id + '/retire?version=' + encodeURIComponent(retirement.version ?? retirement.recordedAt);
+    await api(current, { method: 'DELETE' });
+    if (offerView && offerState) {
+      await loadOffers(offerState.info.system.slug, { preserveDraft: true, checkpoint });
+      if (!$('#models').hidden) {
+        $(offerState?.reviewingSuggestions ? '#offer-suggestions-title' : '#offer-title').focus({ preventScroll: true });
+      }
+    } else {
+      await loadModels();
+      offerState = null;
+      if (!$('#by-model').hidden && !$('#models').hidden) $('[data-model-status=' + modelStatus + ']').focus();
+    }
+    toast('Retirement undone');
+    loadSystems().catch(err => toast(err.message, true));
+  } catch (err) { toast(err.message, true); }
+}
+const retirementCancel = $('#retirement-cancel');
+retirementCancel.addEventListener('click', () => retirementDialog.close());
+retirementDialog.addEventListener('cancel', event => {
+  if ($('#retirement-save').disabled) event.preventDefault();
+});
+retirementForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const save = $('#retirement-save');
+  save.disabled = retirementCancel.disabled = true;
+  showError($('#retirement-error'));
+  try {
+    const entry = retirementEntry;
+    const { retirement } = await api('/api/overlay/' + entry.id + '/retire', { method: 'POST',
+      body: JSON.stringify({ effectiveOn: retirementForm.effectiveOn.value || null, note: retirementForm.note.value || null }) });
+    const checkpoint = applyRetirement(entry, retirement);
+    retirementDialog.close();
+    if (retirementFromSystem) {
+      renderOfferSystems();
+      renderOffers();
+      $(offerState.reviewingSuggestions ? '#offer-suggestions-title' : '#offer-title').focus({ preventScroll: true });
+    } else {
+      showModelStatus('retired');
+      $('[data-model-status=retired]').focus();
+    }
+    toast('Retirement saved', false, entry.retirement ? null : { label: 'Undo', run: event => {
+      event.currentTarget.disabled = true;
+      undoRetirement(entry, retirement, checkpoint);
+    } });
+    loadSystems().catch(err => toast(err.message, true));
+  } catch (err) { showError($('#retirement-error'), err.message); }
+  finally { save.disabled = retirementCancel.disabled = false; }
+});
 function renderModels() {
   const q = $('#overlay-search').value.trim().toLowerCase();
-  const entries = modelEntries.filter(e => includesText(q, e.label, e.model));
+  const entries = modelEntries.filter(e => !!e.retirement === (modelStatus === 'retired') && includesText(q, e.label, e.model));
   const rows = entries.map(e => el('tr', { 'data-id': e.id, class: !form.hidden && form.id.value === String(e.id) ? 'selected' : '' },
     el('td', { text: e.label }),
     el('td', {}, e.local ? pill('Local model', 'local') : el('span', { class: 'mono', text: e.model })),
-    el('td', {}, offeredText(e.offeredTo)),
-    el('td', { class: 'muted', text: e.note || '' }),
-    el('td', {}, el('div', { class: 'bar tight' },
+    el('td', {}, e.retirement ? el('div', {}, el('div', { text: e.retirement.effectiveOn || 'Effective date unknown' }),
+      el('small', { class: 'muted', text: 'Recorded ' + when(e.retirement.recordedAt) })) : offeredText(e.offeredTo)),
+    el('td', { class: 'muted', text: e.retirement?.note || e.note || '' }),
+    el('td', {}, e.retirement ? el('div', { class: 'bar' },
+      el('button', { class: 'act', text: 'Edit retirement', onclick: () => showRetirement(e) }),
+      el('button', { class: 'act', text: 'Undo retirement', 'aria-label': 'Undo retirement for ' + e.label, onclick: event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        undoRetirement(e, e.retirement).finally(() => { button.disabled = false; });
+      } }))
+      : el('div', { class: 'bar' },
       el('button', { class: 'act', text: 'Edit', 'aria-label': 'Edit ' + e.label, onclick: event => showModelEditor(e, event.currentTarget) }),
+      el('button', { class: 'act', text: 'Retire', 'aria-label': 'Retire ' + e.label, onclick: () => showRetirement(e) }),
       el('button', { class: 'act danger', text: 'Delete', 'aria-label': 'Delete ' + e.label, onclick: async () => {
         if (!confirm('Delete "' + e.label + '"?')) return;
         try {
@@ -391,17 +608,24 @@ async function loadModels() {
   $('#overlay-rev').textContent = r.entries.length + ' models';
   renderModels();
 }
-loaders.models = () => (offerView ? (offerState?.dirty ? null : loadOffers()) : loadModels());
+loaders.models = () => (offerView ? (hasPendingOffers() ? null : loadOffers()) : loadModels());
 
 // Models: by system
-let offerView = false;
+let offerView = true;
 let offerState = null;
+let offerCatalog = null;
 let offerLoad = 0;
+function hasPendingOffers() {
+  return offerState?.dirty || (offerState?.reviewingSuggestions && !sameOffers(offerState.reviewOffers, offerState.ticked));
+}
 for (const b of document.querySelectorAll('.seg [data-view]')) b.addEventListener('click', () => {
   const nextView = b.dataset.view === 'by-system';
   if (nextView === offerView) return;
-  if (!nextView && offerState?.dirty && !confirm('Discard unsaved picker changes?')) return;
-  if (!nextView && offerState) offerState.dirty = false;
+  if (!nextView && hasPendingOffers() && !confirm('Discard unsaved picker changes?')) return;
+  if (!nextView && offerState) {
+    offerState.dirty = false;
+    offerState.reviewingSuggestions = false;
+  }
   offerView = nextView;
   for (const o of document.querySelectorAll('.seg [data-view]')) o.setAttribute('aria-pressed', String(o === b));
   $('#by-model').hidden = offerView; $('#by-system').hidden = !offerView;
@@ -424,104 +648,366 @@ function makerGroups(entries) {
   if (other) { groups.delete('Other local exceptions'); groups.set('Other local exceptions', other); }
   return groups;
 }
-function offerMode() { return document.querySelector('input[name=offer-mode]:checked')?.value || 'open'; }
+function sameOffers(first, second) {
+  return first.size === second.size && [...first].every(id => second.has(id));
+}
+function renderOfferDelta(st, selection) {
+  const add = st.entries.filter(e => selection.has(e.id) && !st.saved.has(e.id));
+  const remove = st.entries.filter(e => st.saved.has(e.id) && !selection.has(e.id));
+  const output = $('#offer-change-summary');
+  const row = (label, entries) => el('div', {}, el('strong', { text: label }), ' ' + entries.map(e => e.label).join(', '));
+  output.replaceChildren(...(add.length ? [row('Add', add)] : []), ...(remove.length ? [row('Remove', remove)] : []));
+  output.hidden = !add.length && !remove.length;
+  $('#offer-removed-on-field').hidden = !!st.reviewingSuggestions || !remove.length;
+  if (!st.reviewingSuggestions && !remove.length) $('#offer-removed-on').value = '';
+}
 function updateOfferStatus() {
   const st = offerState;
-  const curated = offerMode() === 'curated';
-  const count = st.entries.filter(e => (!curated && !e.systems.length) || st.ticked.has(e.id)).length;
-  $('#offer-status').textContent = count + ' of ' + st.entries.length + ' offered' + (st.dirty ? ' · Unsaved changes' : '');
-  $('#offer-save').disabled = !st.dirty || st.saving;
+  const offered = st.ticked;
+  const changed = !sameOffers(offered, st.saved);
+  const confirming = st.mode === 'curated' && st.info.mode === 'open' && !changed;
+  st.dirty = changed || (st.mode === 'open' && st.info.mode === 'curated');
+  const count = offered.size + (offered.size === 1 ? ' model' : ' models');
+  $('#offer-status').textContent = st.dirty ? 'Unsaved changes' : offered.size && !confirming ? count + ' offered' : '';
+  const discard = $('#offer-discard');
+  discard.hidden = st.reviewingSuggestions || (!st.dirty && !confirming);
+  discard.textContent = confirming ? 'Cancel' : 'Discard changes';
+  const save = $('#offer-save');
+  save.hidden = !!st.reviewingSuggestions;
+  save.textContent = st.mode === 'curated' && !offered.size && (confirming || st.dirty) ? 'Confirm no offers'
+    : confirming ? 'Confirm offer list' : 'Save changes';
+  save.disabled = (!st.dirty && !confirming) || st.saving;
+  let help = '';
+  if (st.mode === 'open') {
+    if (st.dirty) {
+      help = offered.size ? 'Saving replaces the confirmed list with the recorded models below.'
+        : 'Saving clears the confirmed list. Availability will be unknown.';
+    } else if (!offered.size) help = 'Availability unknown. Add the models you can verify this system offers.';
+  } else if (!offered.size) {
+    help = st.dirty || confirming ? 'Choose models, or confirm no offers if you’ve verified the system offers none.'
+      : 'This system has a confirmed empty offer list.';
+  } else if (st.dirty) {
+    help = count + ' in the draft.';
+  }
+  $('#offer-mode-help').textContent = help;
+  $('#offer-mode-help').hidden = st.reviewingSuggestions || !help;
+  if (!st.reviewingSuggestions) renderOfferDelta(st, offered);
+}
+function setOffered(id, offered) {
+  if (offered) offerState.ticked.add(id); else offerState.ticked.delete(id);
+}
+function pickerModelRow(entry, ...actions) {
+  const name = el('div', {}, el('strong', { text: entry.label }),
+    entry.model ? el('small', { class: 'muted mono', text: entry.model }) : null);
+  return el('li', { class: 'picker-model' }, name, el('div', { class: 'bar' }, ...actions, retirementButton(entry, true)));
+}
+function pickerModels(entries, changed) {
+  const items = entries.map(e => {
+    const button = el('button', { type: 'button', class: 'act', 'data-offer-model': e.id });
+    function sync() {
+      const included = offerState.ticked.has(e.id);
+      button.textContent = included ? 'Remove' : 'Include';
+      button.setAttribute('aria-label', button.textContent + ' ' + e.label);
+    }
+    button.addEventListener('click', () => {
+      setOffered(e.id, !offerState.ticked.has(e.id));
+      changed(button);
+    });
+    return { row: pickerModelRow(e, button), sync };
+  });
+  const sync = () => items.forEach(item => item.sync());
+  sync();
+  return { list: el('ul', { class: 'picker-models' }, ...items.map(item => item.row)), sync };
+}
+function renderRecordedOffers(st) {
+  const entries = st.entries.filter(e => st.ticked.has(e.id));
+  if (!entries.length) return [];
+  return [el('ul', { class: 'picker-models' }, ...entries.map(e => pickerModelRow(e)))];
+}
+function renderOfferVendor(maker, entries, visible, openDetails, scoped) {
+  const st = offerState;
+  const summary = el('small', { class: 'muted' });
+  const toggle = el('button', { type: 'button', class: 'act' });
+  toggle.hidden = scoped;
+  const models = pickerModels(visible, () => { sync(); updateOfferStatus(); });
+  const details = el('details', {}, el('summary', { text: 'Choose individual models' }), models.list);
+  details.open = openDetails || st.expandedVendors.has(maker);
+  if (!openDetails) details.addEventListener('toggle', () => {
+    if (details.open) st.expandedVendors.add(maker); else st.expandedVendors.delete(maker);
+  });
+  let all = false;
+  function sync() {
+    const selected = entries.filter(e => st.ticked.has(e.id)).length;
+    all = selected === entries.length;
+    summary.textContent = scoped ? selected + ' included'
+      : selected === 0 ? 'None included · ' + entries.length + ' available'
+      : all ? 'All ' + entries.length + ' included' : selected + ' of ' + entries.length + ' included';
+    toggle.textContent = all ? 'Remove all' : 'Include all';
+    toggle.setAttribute('aria-label', toggle.textContent + ' ' + maker + ' models');
+    models.sync();
+  }
+  toggle.addEventListener('click', () => {
+    const include = !all;
+    for (const e of entries) setOffered(e.id, include);
+    refreshVendorOffers(toggle, maker);
+  });
+  sync();
+  toggle.dataset.vendorGroup = maker;
+  return el('div', { class: 'picker-option' }, el('div', { class: 'picker-option-head' },
+    el('div', {}, el('strong', { text: maker }), summary), el('div', { class: 'bar' }, toggle)), details);
+}
+function refreshVendorOffers(button, maker) {
+  const focus = document.activeElement === button;
+  renderOffers();
+  if (focus) [...document.querySelectorAll('[data-vendor-group]')].find(b => b.dataset.vendorGroup === maker)?.focus({ preventScroll: true });
+}
+function renderCustomOffers(st) {
+  const q = $('#offer-search').value.trim().toLowerCase();
+  const showCatalog = q || st.showOtherVendors;
+  const nativeMaker = st.info.system.makerLabel;
+  const catalogToggle = $('#offer-catalog-toggle');
+  const groups = [];
+  let hasOtherModels = false;
+  for (const [maker, list] of makerGroups(st.entries)) {
+    const assigned = maker === nativeMaker ? list : list.filter(e => st.saved.has(e.id) || st.ticked.has(e.id));
+    if (assigned.length < list.length) hasOtherModels = true;
+    const entries = showCatalog ? list : assigned;
+    const byVendor = includesText(q, maker);
+    const visible = byVendor ? entries : entries.filter(e => includesText(q, e.label, e.model));
+    if (visible.length) groups.push(renderOfferVendor(maker, entries, visible, !byVendor, entries.length < list.length));
+  }
+  catalogToggle.hidden = !!q || !hasOtherModels;
+  catalogToggle.textContent = st.showOtherVendors
+    ? (nativeMaker ? 'Hide other vendors' : 'Show recorded and selected models')
+    : (nativeMaker ? 'Show other vendors' : 'Browse all models');
+  if (!groups.length) {
+    const message = showCatalog ? 'No matching models.' : 'Browse all models to add an offer.';
+    return [el('p', { class: 'muted', text: message })];
+  }
+  return groups;
+}
+function updateReviewSelection() {
+  const st = offerState;
+  const buttons = [...document.querySelectorAll('#offer-suggestions button[data-model-id]')];
+  for (const button of buttons) {
+    const selected = st.reviewOffers.has(Number(button.dataset.modelId));
+    button.textContent = selected ? 'Included' : 'Include';
+    button.setAttribute('aria-pressed', String(selected));
+  }
+  const suggestions = [...$('#offer-suggested-models').querySelectorAll('[data-model-id]')];
+  const all = suggestions.every(button => st.reviewOffers.has(Number(button.dataset.modelId)));
+  $('#offer-select-suggestions').textContent = all ? 'Clear new suggestions' : 'Select all new suggestions';
+  $('#offer-apply-suggestions').disabled = sameOffers(st.reviewOffers, st.ticked);
+  renderOfferDelta(st, st.reviewOffers);
+}
+function renderOfferReview(st) {
+  const suggested = new Set(st.info.suggested);
+  const current = e => st.saved.has(e.id) || st.ticked.has(e.id);
+  const existing = st.entries.filter(current);
+  const suggestions = st.entries.filter(e => suggested.has(e.id) && !current(e));
+  const maker = st.info.system.makerLabel;
+  $('#offer-suggestions-title').textContent = existing.length ? 'Review offer list' : (maker ? maker + ' suggestions' : 'Suggested models');
+  $('#offer-current-models-title').textContent = sameOffers(st.saved, st.ticked) ? 'Current offers' : 'Current and draft offers';
+  $('#offer-new-models-title').textContent = existing.length && maker ? maker + ' suggestions' : 'New suggestions';
+  const row = e => {
+    const action = el('button', { type: 'button', class: 'act', 'data-model-id': e.id, 'aria-label': 'Include ' + e.label,
+      onclick: () => {
+        if (st.reviewOffers.has(e.id)) st.reviewOffers.delete(e.id);
+        else st.reviewOffers.add(e.id);
+        updateReviewSelection();
+      } });
+    return pickerModelRow(e, action);
+  };
+  $('#offer-review-current').hidden = !existing.length;
+  $('#offer-review-new').hidden = !suggestions.length;
+  $('#offer-current-models').replaceChildren(...existing.map(row));
+  $('#offer-suggested-models').replaceChildren(...suggestions.map(row));
+  updateReviewSelection();
 }
 function renderOffers() {
   const st = offerState;
-  const curated = offerMode() === 'curated';
+  const custom = st.mode === 'curated';
   const sys = st.info.system;
-  $('#offer-suggest').hidden = !curated || !st.info.suggested?.length;
-  $('#offer-suggest').textContent = 'Suggest ' + (sys.makerLabel || sys.provider || '') + ' models';
-  $('#offer-all').hidden = !curated;
-  $('#offer-none').hidden = !curated;
-  $('#offer-search-field').hidden = !curated;
-  $('#offer-mode-help').textContent = curated
-    ? 'Only selected models appear in this picker. New models need to be selected here.'
-    : 'General models are inherited. Choose any additional system-specific models below.';
-  const inherited = st.entries.filter(e => !e.systems.length);
-  $('#offer-inherited').hidden = curated || !inherited.length;
-  $('#offer-inherited-count').textContent = inherited.length + ' inherited models';
-  $('#offer-inherited-list').replaceChildren(...inherited.map(e => el('li', { text: e.label })));
-  updateOfferStatus();
-  const q = $('#offer-search').value.trim().toLowerCase();
-  const entries = curated ? st.entries.filter(e => includesText(q, e.label, e.model)) : st.entries.filter(e => e.systems.length);
-  const rows = [];
-  for (const [maker, list] of makerGroups(entries)) {
-    rows.push(el('tr', { class: 'group' }, el('td', { colspan: 4, text: maker + ' (' + list.length + ')' })));
-    for (const e of list) {
-      const box = el('input', { type: 'checkbox', 'aria-label': 'Offer ' + e.label });
-      box.checked = st.ticked.has(e.id);
-      const row = el('tr', { class: box.checked ? '' : 'off' }, el('td', {}, box), el('td', { text: e.label }),
-        el('td', { class: 'mono', text: e.local ? 'Local model' : e.model }),
-        el('td', { class: 'muted', text: e.systems.length ? e.systems.map(systemLabel).join(', ') : 'General' }));
-      box.addEventListener('change', () => {
-        if (box.checked) st.ticked.add(e.id); else st.ticked.delete(e.id);
-        row.classList.toggle('off', !box.checked);
-        st.dirty = true;
-        updateOfferStatus();
-      });
-      rows.push(row);
-    }
+  const mode = $('#offer-mode');
+  const reviewing = st.reviewingSuggestions;
+  mode.hidden = reviewing || st.mode !== st.info.mode;
+  mode.textContent = !custom ? 'Edit offer list'
+    : st.entries.some(e => e.systems.includes(sys.slug)) ? 'Use model assignments' : 'Clear confirmed list';
+  const hasOffers = st.saved.size || st.ticked.size;
+  $('#offer-suggest').hidden = reviewing || (!hasOffers && !st.info.suggested?.length);
+  $('#offer-suggest').textContent = hasOffers ? 'Review offer list'
+    : sys.makerLabel ? 'Review ' + sys.makerLabel + ' suggestions' : 'Review suggested models';
+  $('#offer-apply-suggestions').hidden = $('#offer-close-suggestions').hidden = !reviewing;
+  $('#offer-search-field').hidden = reviewing || !custom;
+  $('#offer-catalog-toggle').hidden = true;
+  $('#offer-bulk').hidden = reviewing || !custom;
+  $('#offer-options').hidden = !!reviewing;
+  $('#offer-suggestions').hidden = !reviewing;
+  if (reviewing) {
+    renderOfferReview(st);
+  } else {
+    $('#offer-options').replaceChildren(...(custom ? renderCustomOffers(st) : renderRecordedOffers(st)));
   }
-  $('#offer-rows').replaceChildren(...(rows.length ? rows : [emptyRow(4, curated ? 'No matching models.' : 'No system-specific models.')]));
+  updateOfferStatus();
 }
-async function loadOffers(slug) {
+function renderOfferSystems() {
+  const list = $('#offer-system-list');
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.system : null;
+  const current = offerState?.info.system.slug;
+  const query = $('#offer-system-search').value.trim().toLowerCase();
+  const providerNames = new Map(providers.map(p => [p.slug, p.label]));
+  const shown = systems.map(system => {
+    const curated = offerCatalog && Object.hasOwn(offerCatalog.curated, system.slug);
+    const mode = curated ? 'Confirmed list' : 'Recorded offers';
+    return { system, mode };
+  }).filter(({ system, mode }) => includesText(query, system.label, system.slug, system.provider, providerNames.get(system.provider), mode))
+    .sort((a, b) => a.system.label.localeCompare(b.system.label));
+  $('#offer-sidebar-count').textContent = shown.length === systems.length
+    ? systems.length + ' systems' : shown.length + ' of ' + systems.length + ' systems';
+  const buttons = shown.map(({ system, mode }) => {
+    const count = offerCatalog?.entries.filter(e => e.offeredTo.includes(system.slug)).length;
+    return el('button', {
+      type: 'button', class: 'offer-system', 'data-system': system.slug, 'aria-controls': 'offer-editor',
+      'aria-current': system.slug === current ? 'true' : null,
+      onclick: () => {
+        if (system.slug === offerState?.info.system.slug) return;
+        if (hasPendingOffers() && !confirm('Discard unsaved picker changes?')) return;
+        loadOffers(system.slug);
+      },
+    }, el('strong', { text: system.label }), count === undefined ? null : el('small', { text: !count && mode === 'Recorded offers' ? 'Availability unknown' : mode + ' · ' + count + ' offered' }));
+  });
+  list.replaceChildren(...(buttons.length ? buttons.map(button => el('li', {}, button))
+    : [el('li', { class: 'muted', text: systems.length ? 'No matching systems.' : 'No systems available.' })]));
+  if (focused) buttons.find(button => button.dataset.system === focused)?.focus({ preventScroll: true });
+}
+$('#offer-system-search').addEventListener('input', renderOfferSystems);
+function rebaseOfferSelection(entries, before, after, base, undoEdits) {
+  const restored = new Map(undoEdits);
+  return new Set(entries.filter(({ id }) => {
+    if (restored.has(id)) return restored.get(id);
+    const selected = after.has(id);
+    return selected !== before.has(id) ? selected : base.has(id);
+  }).map(e => e.id));
+}
+async function loadOffers(slug, { preserveDraft = false, checkpoint } = {}) {
   const request = ++offerLoad;
-  const select = $('#offer-system');
-  const current = slug || select.value || systems[0]?.slug;
-  if (!current) return;
-  const switching = offerState?.info.system.slug !== current;
-  const modes = [...document.querySelectorAll('input[name=offer-mode]')];
-  select.disabled = true;
-  for (const mode of modes) mode.disabled = true;
+  const editor = $('#offer-editor');
+  editor.setAttribute('aria-busy', 'true');
+  $('#offer-actions').inert = $('#offer-content').inert = true;
   $('#offer-save').disabled = true;
+  showError($('#offer-error'));
   try {
-    const [ov, info] = await Promise.all([api('/api/overlay'), api('/api/offers/' + encodeURIComponent(current))]);
+    if (!systems.length) await loadSystems();
     if (request !== offerLoad) return;
-    select.replaceChildren(...systems.map(x => el('option', { value: x.slug, text: x.label + (ov.curated[x.slug] ? ' (curated)' : '') })));
-    select.value = current;
-    offerState = { info, entries: ov.entries, ticked: new Set(info.offered), dirty: false };
-    if (switching) { $('#offer-search').value = ''; $('#offer-inherited').open = false; }
-    for (const mode of modes) mode.checked = mode.value === info.mode;
-    showError($('#offer-error'));
+    const requested = slug || offerState?.info.system.slug;
+    const current = systems.find(s => s.slug === requested)?.slug || systems[0]?.slug;
+    if (!current) {
+      offerState = null;
+      renderOfferSystems();
+      $('#offer-title').textContent = 'Picker offers';
+      $('#offer-actions').hidden = $('#offer-content').hidden = true;
+      $('#offer-removed-on').value = '';
+      return;
+    }
+    const catalog = api('/api/overlay').then(ov => {
+      if (request !== offerLoad) return;
+      offerCatalog = ov;
+      renderOfferSystems();
+    });
+    const [, info] = await Promise.all([catalog, api('/api/offers/' + encodeURIComponent(current))]);
+    if (request !== offerLoad) return;
+    const switching = offerState?.info.system.slug !== current;
+    const prior = preserveDraft && !switching ? offerState : null;
+    const restored = prior && checkpoint?.state === prior ? checkpoint : null;
+    const entries = offerCatalog.entries.filter(e => !e.retirement);
+    const saved = new Set(info.offered);
+    const mode = prior && prior.mode !== prior.info.mode ? prior.mode : info.mode;
+    const base = mode === 'open' && info.mode === 'curated'
+      ? new Set(entries.filter(e => e.systems.includes(current)).map(e => e.id)) : saved;
+    const ticked = prior ? rebaseOfferSelection(entries, prior.saved, prior.ticked, base, restored?.draft) : new Set(saved);
+    const reviewingSuggestions = prior?.reviewingSuggestions || restored?.closedReview;
+    const reviewOffers = reviewingSuggestions
+      ? rebaseOfferSelection(entries, prior.ticked, prior.reviewOffers, ticked, restored?.review) : undefined;
+    offerState = { info, mode, entries, saved, ticked, reviewingSuggestions, reviewOffers,
+      dirty: false, expandedVendors: prior?.expandedVendors ?? new Set(), showOtherVendors: !switching && offerState.showOtherVendors };
+    if (switching) { $('#offer-search').value = ''; $('#offer-bulk').open = false; }
+    if (!prior) {
+      $('#offer-removed-on').value = '';
+      $('#offer-history').open = false;
+    }
+    $('#offer-history').hidden = !info.removals.length;
+    $('#offer-removal-history').replaceChildren(...info.removals.map(e => el('li', { class: 'picker-model' },
+      el('div', {}, el('strong', { text: e.label }),
+        el('small', { class: 'muted', text: 'Recorded ' + when(e.recordedAt) + (e.effectiveOn ? ' · Effective ' + e.effectiveOn : '') })))));
+    $('#offer-title').textContent = info.system.label + ' picker';
+    $('#offer-actions').hidden = $('#offer-content').hidden = false;
+    renderOfferSystems();
     renderOffers();
   } catch (err) {
     if (request !== offerLoad) return;
-    if (offerState) { select.value = offerState.info.system.slug; updateOfferStatus(); }
+    if (offerState) updateOfferStatus();
     showError($('#offer-error'), err.message);
   } finally {
     if (request === offerLoad) {
-      select.disabled = false;
-      for (const mode of modes) mode.disabled = !offerState;
+      editor.removeAttribute('aria-busy');
+      $('#offer-actions').inert = $('#offer-content').inert = false;
     }
   }
 }
-$('#offer-system').addEventListener('change', e => {
-  if (offerState?.dirty && !confirm('Discard unsaved picker changes?')) { e.target.value = offerState.info.system.slug; return; }
-  loadOffers(e.target.value);
-});
-for (const r of document.querySelectorAll('input[name=offer-mode]')) r.addEventListener('change', () => {
-  // Starting an explicit list from an open picker includes its inherited models.
-  if (offerMode() === 'curated' && offerState.info.mode === 'open' && !offerState.startedCuration) {
-    for (const e of offerState.entries) if (!e.systems.length) offerState.ticked.add(e.id);
-    offerState.startedCuration = true;
+$('#offer-mode').addEventListener('click', () => {
+  const st = offerState;
+  if (st.mode === 'curated') {
+    st.ticked = new Set(st.entries.filter(e => e.systems.includes(st.info.system.slug)).map(e => e.id));
+    st.mode = 'open';
+  } else {
+    st.mode = 'curated';
   }
-  offerState.dirty = true;
   renderOffers();
+  $('#offer-discard').focus();
+});
+$('#offer-discard').addEventListener('click', () => {
+  const st = offerState;
+  st.mode = st.info.mode;
+  st.ticked = new Set(st.saved);
+  renderOffers();
+  $('#offer-mode').focus();
 });
 $('#offer-search').addEventListener('input', renderOffers);
+$('#offer-catalog-toggle').addEventListener('click', () => {
+  offerState.showOtherVendors = !offerState.showOtherVendors;
+  renderOffers();
+});
 function chooseOffers(ids) {
+  offerState.mode = 'curated';
   offerState.ticked = new Set(ids);
-  offerState.dirty = true;
   renderOffers();
 }
-$('#offer-suggest').addEventListener('click', () => chooseOffers(offerState.info.suggested));
+$('#offer-suggest').addEventListener('click', () => {
+  offerState.reviewingSuggestions = true;
+  offerState.reviewOffers = new Set(offerState.ticked);
+  renderOffers();
+  $('#offer-suggestions-title').focus();
+});
+$('#offer-close-suggestions').addEventListener('click', () => {
+  offerState.reviewingSuggestions = false;
+  renderOffers();
+  $('#offer-suggest').focus();
+});
+$('#offer-select-suggestions').addEventListener('click', () => {
+  const st = offerState;
+  const ids = [...$('#offer-suggested-models').querySelectorAll('[data-model-id]')].map(button => Number(button.dataset.modelId));
+  const all = ids.every(id => st.reviewOffers.has(id));
+  for (const id of ids) {
+    if (all) st.reviewOffers.delete(id); else st.reviewOffers.add(id);
+  }
+  updateReviewSelection();
+});
+$('#offer-apply-suggestions').addEventListener('click', () => {
+  const st = offerState;
+  st.reviewingSuggestions = false;
+  chooseOffers(st.reviewOffers);
+  ($('#offer-save').disabled ? $('#offer-search') : $('#offer-save')).focus();
+});
 $('#offer-all').addEventListener('click', () => chooseOffers(offerState.entries.map(e => e.id)));
 $('#offer-none').addEventListener('click', () => chooseOffers([]));
 $('#offer-save').addEventListener('click', async () => {
@@ -532,9 +1018,14 @@ $('#offer-save').addEventListener('click', async () => {
   updateOfferStatus();
   showError($('#offer-error'));
   try {
-    await api('/api/offers/' + encodeURIComponent(slug), { method: 'PUT', body: JSON.stringify({ mode: offerMode(), entries: [...st.ticked] }) });
+    const saved = await api('/api/offers/' + encodeURIComponent(slug), { method: 'PUT', body: JSON.stringify({
+      mode: st.mode, entries: [...st.ticked], removedOn: $('#offer-removed-on').value || null,
+    }) });
+    st.info = saved;
+    st.saved = new Set(saved.offered);
+    st.ticked = new Set(saved.offered);
+    renderOffers();
     toast('Saved offers for ' + st.info.system.label);
-    st.dirty = false;
     await loadOffers(slug);
     loadSystems().catch(err => toast(err.message, true));
   } catch (err) { showError($('#offer-error'), err.message); }
@@ -680,7 +1171,10 @@ async function loadStamps() {
     el('td', {}, s.client.unidentified ? pill('unidentified', 'unreviewed') : el('span', { class: 'mono', text: s.client.system }),
       el('div', { class: 'muted', text: [s.client.via, s.client.clientName].filter(Boolean).join(' · ') })),
     el('td', { class: 'mono', text: [s.client.model, s.client.reasoning].filter(Boolean).join(' · ') }),
-    el('td', {}, s.creditWorthy ? (s.changed ? pill('credited', 'known') : pill('no change', 'ignored')) : pill('not credit-worthy', 'ignored'),
+    el('td', {}, s.historicalCorrection ? pill('Historical correction', 'known')
+      : s.creditWorthy ? (s.changed ? pill('credited', 'known') : pill('no change', 'ignored')) : pill('not credit-worthy', 'ignored'),
+      s.historicalCorrection ? el('div', { class: 'muted', text: s.historicalCorrection.occurredOn + ' · ' + s.historicalCorrection.reason }) : null,
+      s.warnings?.includes('retiredModel') ? el('div', {}, pill('Retired model reported', 'unreviewed')) : null,
       s.collaboration ? el('div', { class: 'muted', text: s.collaboration }) : null))));
 }
 loaders.stamps = loadStamps;
@@ -912,36 +1406,19 @@ $('#follow-tick').addEventListener('click', async () => {
   } catch (err) { toast(err.message, true); }
 });
 $('#follow-resolve').addEventListener('click', async () => {
-  const button = $('#follow-resolve');
-  if (button.dataset.hold !== 'unoffered-models' && !confirm('Accept the current terminology state?')) return;
-  const resolve = (body = {}) => api('/api/follow/resolve', { method: 'POST', body: JSON.stringify(body) });
-  button.disabled = true;
+  if (!confirm('Accept the current terminology state?')) return;
   try {
-    let repaired = false;
-    try { await resolve(); }
-    catch (err) {
-      const offerRecovery = err.details?.offerRecovery;
-      if (!offerRecovery) throw err;
-      const models = offerRecovery.labels.join(', ');
-      if (!confirm('Accept terminology version ' + offerRecovery.version + '? These models will be temporarily removed from the served match table: '
-        + models + '. To restore them, open Models → By model and assign them to a current system.')) return;
-      await resolve({ offerRecovery });
-      repaired = true;
-    }
-    toast(repaired ? 'Terminology accepted. Reassign the hidden models in Models → By model.' : 'Hold cleared');
+    await api('/api/follow/resolve', { method: 'POST', body: '{}' });
+    toast('Hold cleared');
     await loadStatus();
   } catch (err) { toast(err.message, true); }
-  finally { button.disabled = false; }
 });
 async function loadStatus() {
   const [f, sys, tpl] = await Promise.all([api('/api/follow').catch(e => ({ lastError: e.message })), loadSystems(), api('/api/credit-templates')]);
   const rows = [['Cursor', (f.through ?? '—') + (f.log ? ' (log ' + f.log.slice(0, 8) + '…)' : '')], ['Last tick', when(f.lastTick) || '—'],
     ['Last error', f.lastError || 'none'], ['Hold', f.blocked ? f.blocked.code + ' at ' + f.blocked.at + ': ' + f.blocked.reason : 'none']];
   $('#follow').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
-  const resolve = $('#follow-resolve');
-  resolve.hidden = !f.blocked;
-  resolve.dataset.hold = f.blocked?.code || '';
-  resolve.textContent = f.blocked?.code === 'unoffered-models' ? 'Repair picker offers' : 'Accept held change';
+  $('#follow-resolve').hidden = !f.blocked;
   $('#system-rows').replaceChildren(...sys.systems.map(x => el('tr', {}, el('td', { class: 'mono', text: x.slug }), el('td', { text: x.label }),
     el('td', { class: 'mono', text: x.provider || '' }), el('td', { text: (x.sets || []).join(', ') }), el('td', {}, pill(x.status, x.status === 'active' ? 'known' : 'unreviewed')))));
   $('#templates').replaceChildren(...Object.entries(tpl.templates).flatMap(([k, v]) => [el('dt', { class: 'mono', text: k + (k === tpl.preferred ? ' (preferred)' : '') }), el('dd', { text: v })]),
@@ -949,7 +1426,7 @@ async function loadStatus() {
 }
 loaders.status = loadStatus;
 
-loadSystems().then(loadModels).catch(err => toast(err.message, true));
+loadSystems().then(() => loaders.models()).catch(err => toast(err.message, true));
 </script>
 </body>
 </html>

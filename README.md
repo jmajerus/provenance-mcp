@@ -20,21 +20,24 @@ applications don't stamp.
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded once from data/overlay.json). Edits take effect at once in the served table. |
-| `GET /api/overlay/export` | The overlay as an overlay.json file, with curated systems' lists (`curated`), for committing back to the repo. |
-| `GET /api/offers/{system}`, `PUT /api/offers/{system}` | What one system's picker offers: `{mode: "open" \| "curated", entries: [overlay ids]}`. GET adds a `suggested` list for curating. |
+| `GET /api/overlay/export` | The overlay as an overlay.json file, with curated lists and retirement records, for committing back to the repo. |
+| `POST /api/overlay/{id}/retire` | Retire the model across all pickers while retaining its credit aliases. Optional `effectiveOn` date and `note`. |
+| `DELETE /api/overlay/{id}/retire?version=…` | Undo retirement and restore picker assignments that are still configured. Send the retirement record's `version`, or its `recordedAt` for records created before versions were added. |
+| `GET /api/offers/{system}`, `PUT /api/offers/{system}` | GET returns recorded offers, suggestions and recent removals. PUT accepts `{mode: "open" \| "curated", entries: [overlay ids], removedOn?}`. Open uses model assignments; curated saves an exact list. Both require explicit offers. |
 | `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
 | `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
 | `POST /api/clients/preview` | Evaluate a rule draft against a stored probe. Send the rule fields, `probeId`, and optional zero-based `position`. Returns the current and proposed match and the winning rule in each case. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
-| `GET /api/match-table` | The current match table (schema 1). |
+| `GET /api/match-table` | The match table in schema 1, with the full credit alias catalog in `overlay`. Request `?schema=2` for explicit picker offers in `overlay` and the complete credit alias catalog in `modelAliases`. |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
 | `POST /api/sightings/{key}/propose` | Propose a `newSystem` sighting to terminology-mcp: `{label, provider, slug?, scopeNote?}`. |
 | `POST /api/sightings/reclassify` | Re-run automatic classification after the match table changes. |
 | `POST /api/stamp` | The stamping service for write servers: frame + provenance + `creditWorthy` → identified client, updated provenance, credit line. See docs/DESIGN.md, "Stamping service". |
-| `POST /api/credit` | Credit line for a document's own provenance, for renderers: `{provenance, params?: {mixedDefault, preferred, maxLength, templates, authors}}` → `{creditLine, contributors, warnings, errors, matchTable}`. No stamp, no sighting. |
+| `POST /api/credit` | Credit line and validation for a document’s provenance. Optional params include `mixedDefault`, `preferred`, `maxLength`, `templates`, `authors`, and `newContributorIndexes` (zero-based rows to check for retired models during authoring). No stamp, no sighting. |
+| `POST /api/credit/correct` | Correct an older work’s credit to a retired model. Pass the existing provenance, `app`, `contributor: {name, model}`, a past `occurredOn` date, and `reason`. Optional `contributorIndex` replaces a row, otherwise a row is appended. The caller stores the returned provenance. |
 | `POST /api/identify` | Identify the client from a frame without stamping (no audit row). |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
@@ -135,21 +138,27 @@ What a decision does:
 Open `/admin` on the LAN (`http://provenance-mcp.localdomain:8000/admin`), or
 through the server's Access hostname.
 
-- **Models** edits the model overlay. Search the configured picker models, or
-  select **Add model** to open the editor beside the list. A picker label maps
+- **Models** opens on **By system**. Switch to **By model** to search model
+  aliases or select **Add model** to open the editor beside the list. A picker label maps
   to a models.dev ID or a local model. Changes take effect at once.
-  - *By model* edits entries. "Specific systems" makes an entry
-    system-specific, such as Composer for Cursor. Naming a curated system
-    there also ticks the entry in that system's list.
-  - *By system* picks a system and ticks the entries its picker offers. An
-    **open** system (the default) offers every general entry plus the
-    system-specific ones ticked for it. The general entries are listed under
-    **Inherited models**. A **curated** system offers exactly the selected
-    entries. Use search to find models in the list. *Suggest* selects the entries whose model the system's provider
-    makes, plus local entries named like them.
-  - A change that would leave an entry offered by no system is refused: the
-    served table can't express "nowhere", because an empty `systems` list
-    means every system.
+  - *By model* records which systems offer an entry, such as Composer for
+    Cursor. A model with no assigned systems can still match written credits.
+  - *By system* shows recorded offers or **Availability unknown**. Edit an
+    offer list by vendor or by individual model. The editor shows the
+    system’s provider and existing choices by default. Search all models
+    or show other vendors to add more. **Review offer list** shows
+    current offers alongside new provider suggestions. Include or remove
+    individual models and review the planned additions and removals before
+    saving. Saving records exactly the selected models, including
+    any third-party models the system itself offers. App-specific overrides
+    can live in the app.
+  - Removing an offer affects that system. The **Offer removal history**
+    records when it was entered and its effective date, if supplied.
+    **Retire** is available from a model row in either view, including during an
+    offer review. It removes the model from all pickers and puts it in
+    **Retired**. Its aliases remain available for existing and historical credits.
+    Use **Undo** after retiring or **Undo retirement** in **Retired** to restore
+    picker assignments that are still configured.
 - **Sightings** opens on **Needs review**. Choose **Review** to link the client
   to a system, propose a new one, or ignore the sighting. **All sightings**
   includes reviewed clients and infrastructure.
@@ -207,3 +216,12 @@ are `POST /api/credit`'s `errors` and the conformance fixtures.
 Regenerate it with [scripts/build_match_table.py](scripts/build_match_table.py)
 from terminology-mcp's `/api/state`, a models.dev `api.json`,
 [data/overlay.json](data/overlay.json), [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
+
+## Contributors
+
+- John Majerus maintains the project.
+- OpenAI Codex assisted with the model picker, model retirement workflows, and review fixes.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE.md).

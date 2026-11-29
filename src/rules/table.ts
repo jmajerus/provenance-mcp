@@ -1,14 +1,19 @@
 import { readFileSync } from 'node:fs';
 
-/** Match table, schema 1 (docs/DESIGN.md, "Match table, schema 1"). */
+/** Match table. Schema 2 separates picker offers from credit aliases. */
 export interface TableSystem {
   slug: string; label: string; altLabels: string[]; status: string; provider: string | null;
   links?: { uri: string; match: string }[];
   /** Explicit generative-systems collections the product belongs to, e.g. chat-assistants. Informational. */
   sets?: string[];
 }
-export interface TableModel { id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null }
-export interface TableOverlay { label: string; model: string | null; local?: boolean; systems?: string[] }
+export interface Retirement { effectiveOn: string | null; recordedAt: string }
+export interface TableModel {
+  id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null;
+  retirement?: Retirement;
+}
+export interface ModelAlias { label: string; model: string | null; local?: boolean; localModel?: string | null; retirement?: Retirement }
+export interface TableOverlay extends ModelAlias { systems?: string[] }
 export interface ClientFingerprint {
   system: string;
   /** Credit a different system than the one matched (the Claude-family rule: claude-code → claude). */
@@ -25,13 +30,15 @@ export interface ClientFingerprint {
   note?: string;
 }
 export interface MatchTable {
-  schema: 1;
+  schema: 1 | 2;
   sources: Record<string, unknown>;
   providers: { slug: string; label: string; altLabels?: string[]; status: string }[];
   systems: TableSystem[];
   makers: { id: string; label: string }[];
   models: TableModel[];
   overlay: TableOverlay[];
+  /** Complete alias catalog for credit resolution. Legacy tables carry their aliases in overlay. */
+  modelAliases?: ModelAlias[];
   credit: { templates: Record<string, string>; preferred: string; maxLength: number };
   /** Additive in schema 1: client identification rules, in priority order. */
   clients?: ClientFingerprint[];
@@ -55,7 +62,7 @@ export class Table {
   readonly overlayByLabel = new Map<string, TableOverlay>();
 
   constructor(readonly t: MatchTable) {
-    if (t.schema !== 1) throw new Error(`match table schema ${String(t.schema)} is not supported`);
+    if (t.schema !== 1 && t.schema !== 2) throw new Error(`match table schema ${String(t.schema)} is not supported`);
     this.makers = new Map(t.makers.map(m => [m.id, m.label]));
     for (const p of t.providers) {
       this.providerKeys.add(N(p.label)); this.providerKeys.add(N(p.slug));
@@ -78,10 +85,10 @@ export class Table {
         this.makerModelsByName.get(key)!.push(m);
       }
     }
-    for (const o of t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
+    for (const o of t.modelAliases ?? t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
   }
 
   static load(path: string) { return new Table(JSON.parse(readFileSync(path, 'utf8')) as MatchTable); }
 
-  pickerLabelFor(id: string) { return this.t.overlay.find(o => o.model === id)?.label ?? null; }
+  pickerLabelFor(id: string) { return (this.t.modelAliases ?? this.t.overlay).find(o => o.model === id)?.label ?? null; }
 }

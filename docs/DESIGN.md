@@ -327,6 +327,22 @@ POST /api/stamp
 - **Model and reasoning hints are observations, not attestations.** An
   observed model (Codex turn metadata, Muse's client name) beats a
   self-declared `clientInfo.model`.
+- **Retired models:** a live report produces a `retiredModel` warning and
+  preserves the report in the audit log. A new stamp may still credit the
+  identified system. It leaves the retired model and its reasoning out of the
+  new credit and preserves any existing model credit.
+- Authoring apps that accept manually entered credits can pass
+  `params.newContributorIndexes` to `POST /api/credit`. A retired model in
+  one of those rows produces a `retiredModel` validation error. Historical
+  rows remain valid for rendering.
+- **Historical corrections** use `POST /api/credit/correct` with the
+  existing provenance, corrected system and model, contribution date and
+  reason. Supply a zero-based `contributorIndex` to replace a row. The date
+  must predate retirement and fall on or after the recorded release date when
+  available. When the effective retirement date is unknown, the correction
+  must predate its recording and returns `retirementDateUnknown`. The
+  service records the reason and date in the audit log. The app saves the
+  returned provenance.
 - **Stored form (`modelForm`):**
   - `id`, the default, stores `{name: "Codex", model: "openai/gpt-6-sol"}`,
     using the observed string when the model doesn't resolve;
@@ -539,16 +555,18 @@ It does not edit systems or providers; terminology-mcp's editor does.
 It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
 list, and the `modelSuggestions` freeze kind.
 
-## Match table, schema 1
+## Match table
 
 The match table is a single JSON document, served by provenance-mcp at
 `GET /api/match-table`. Apps on the cluster query the service rather than
 keep copies (John, 2026-11-28). The service keeps a local cache file of the
-served table; it isn't a copy for others.
+served table. The endpoint defaults to schema 1, which carries the full
+credit alias catalog in `overlay`. Schema 2 is available through
+`GET /api/match-table?schema=2` and is the format published by the builder.
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "generated": "2026-11-27T00:00:00Z",
   "sources": {
     "generativeSystems": { "version": 695, "log": "b8e1db33-…" },
@@ -576,8 +594,11 @@ served table; it isn't a copy for others.
     }
   ],
   "overlay": [
-    { "label": "Claude Opus 5", "model": "anthropic/claude-opus-5", "systems": ["claude", "claude-code"] },
     { "label": "Composer 2.5", "model": null, "local": true, "systems": ["cursor"] }
+  ],
+  "modelAliases": [
+    { "label": "Claude Opus 5.5", "model": "anthropic/claude-opus-5-5" },
+    { "label": "Composer 2.5", "model": null, "local": true }
   ],
   "credit": {
     "templates": { "directed": "…", "compact": "…", "draftedOnly": "…", "humanOnly": "…", "aiPrimary": "…" },
@@ -605,38 +626,40 @@ served table; it isn't a copy for others.
   rules from the service's database (seeded from `data/clients.json`), used
   by the stamping service. iasp-build
   ignores it.
-- **`overlay[].systems`** scopes picker choices only. It does not restrict
-  matching. If it's missing, the entry applies to every system. The service
-  derives it from what each system offers (below).
+- **`overlay`** contains picker offers in schema 2. Every served entry names
+  at least one system in `systems`. Picker consumers request `?schema=2`.
+- **`modelAliases`** is the full ordered credit-matching catalog in schema 2.
+  Schema 1 carries the same aliases in `overlay`. `?view=credit` also selects
+  schema 1.
 
 ### Picker offers
 
-Which entries each system's picker offers is edited per system, because it is
-easier to look at one system and tick its models than to scope each model
-(John, 2026-11-29).
+A picker records the models that the system itself offers to users. A model's
+maker and its presence in models.dev are evidence for suggestions, and a
+reviewer saves the actual offer list. Third-party models can be explicitly
+recorded when the system offers them. An app can provide its own override.
 
-- Every system is **open** unless it is **curated**.
-  - An open system offers every general entry (one with no `systems` of its
-    own), plus the system-specific entries that name it.
-  - A curated system offers exactly the entries in its list (stored in
-    `curated_systems`), whatever their own `systems` say.
-- **Served form.** Each entry's served `systems` lists the systems that offer
-  it, in table order. A general entry that every system offers is served
-  without `systems`, so systems added later get it.
-- **No entry may be offered nowhere.** The format can't say so, since an
-  empty list means every system. Such changes are refused, including
-  unticking the last system of a system-specific entry, which would make it
-  general, and a general entry when every system is curated.
-- Naming a curated system in an entry's own `systems` adds the entry to that
-  system's list, so a new entry can always be offered somewhere.
-- Every overlay write (entries and offers) takes the overlay revision row
-  first, so they don't interleave.
-- **Suggestions** for curating: entries whose model the system's provider
-  makes (when the provider is a models.dev maker), local exceptions whose
-  label starts with the system's or the maker's name, and entries already
-  naming the system.
-- **overlay.json** carries curated lists as `curated: {system: [labels]}`.
-  Seeding and `scripts/build_match_table.py` read it, and export writes it.
+- Without a curated list, a system offers only models whose stored assignments
+  name it. If no offers are recorded, the admin page shows **Availability unknown**.
+- A curated system offers exactly its saved list. A saved empty list is distinct
+  from unknown availability. Assigning an entry to a curated system in the
+  model editor adds it to that list.
+- An unassigned entry remains available for matching credits. Removing its last
+  offer removes it from the picker view.
+- Removing a model from one system records the system, model, time recorded,
+  and optional effective date. Retiring a model is a catalog-wide action. It
+  removes all aliases of that model from picker offers and keeps their
+  retirement metadata in `modelAliases`. Canonical models retain their ID
+  and model metadata in the match table even if a new upstream snapshot
+  drops them. Local aliases can share a `localModel` identifier to retire
+  together. Undo checks the version of the retirement being reversed, keeps
+  its historical snapshot, and restores assignments still present in the
+  picker configuration. Saving a curated list preserves hidden retired
+  assignments. Switching to model assignments follows the stored scopes.
+- Every overlay write takes the overlay revision row first, so edits do not
+  interleave. `overlay.json` stores assignments in each entry's `systems` and
+  curated lists in `curated: {system: [labels]}`. Exports also carry
+  `retirements` for restoring the catalog from seed.
 
 ### Where the table is published
 
@@ -654,7 +677,7 @@ easier to look at one system and tick its models than to scope each model
   package later.
 - **Consumers** don't vendor the table. They query the service, which serves
   the committed table merged with live systems and the database's overlay.
-- **Concept Clusters' pickers** read `GET /api/match-table` at run time.
+- **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
   labels and 8 flagged local exceptions. Revision 2 added "Muse Spark 2.0",
   the full form of "Spark 2.0". Three exceptions have a candidate models.dev
@@ -712,12 +735,8 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
 - **Held changes:** a system's `slugged` change, since slugs are client ids
   and frozen once published, and `scheme-deleted`. The service keeps serving
   the previous table until an operator accepts the current state through
-  `POST /api/follow/resolve`. If a snapshot would leave model entries without
-  a picker, the hold names those entries. If a replacement system is only
-  available in the pending snapshot, use **Repair picker offers** under
-  **Status**. Confirming accepts the checked version and temporarily omits those
-  models from the served match table. Their entries remain in **Models → By model**,
-  where assigning them to a current system restores them to the table.
+  `POST /api/follow/resolve`. A system that disappears from the vocabulary drops
+  out of picker scopes. The model labels remain available for credit matching.
 - **Progress** goes to `/api/subscribers/provenance-mcp/progress` as a heartbeat.
   The service advances its cursor only after a changed table is published.
   `GET /api/follow` shows the cursor,
@@ -757,7 +776,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | Storage is the cluster's Postgres: the `provenance` database and role on postgresql.localdomain. The superuser URL is used only to create them. Existing SQLite data was imported once. |
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
-| 2026-11-29 | Picker offers are edited per system: open (every general entry) or curated (exactly the ticked entries). The served `overlay[].systems` is derived, so consumers are unchanged. |
+| 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. |
 
 ## Open questions
 
