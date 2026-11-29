@@ -216,3 +216,12 @@ are `POST /api/credit`'s `errors` and the conformance fixtures.
 Regenerate it with [scripts/build_match_table.py](scripts/build_match_table.py)
 from terminology-mcp's `/api/state`, a models.dev `api.json`,
 [data/overlay.json](data/overlay.json), [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
+
+## Contributors
+
+- John Majerus maintains the project.
+- OpenAI Codex assisted with the model picker, model retirement workflows, and review fixes.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE.md).
