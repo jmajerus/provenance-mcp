@@ -112,9 +112,8 @@ through the server's Access hostname.
 
 The overlay is seeded once from data/overlay.json on first start. After
 that, the service owns it: edit it on the page, and use *Export* to commit a
-copy back to the repo. Consumers that vendor the table, such as iasp-build,
-take it from `GET /api/match-table`. Writes from a browser must come from the
-same origin.
+copy back to the repo. Apps don't keep copies of the table; they query the
+service. Writes from a browser must come from the same origin.
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an
 Access assertion, using the same guard as terminology-mcp.
@@ -124,16 +123,20 @@ agent, and request metadata keys. Nothing about the user or session is stored.
 
 ```sh
 npm install
-npm test
+npm test           # runs the store on PGlite (Postgres in-process)
 npm run dev        # PORT=8010, HOST=127.0.0.1 by default
 ```
 
 Environment variables:
 
 - `PORT`, `HOST`;
-- `PROVENANCE_DB`, the SQLite path;
+- `PROVENANCE_DATABASE_URL` (required): the service's Postgres database,
+  `postgres://provenance:…@postgresql.localdomain/provenance`. On the host
+  it's in /etc/provenance-mcp/env, never in a release;
+- `PROVENANCE_DB`, the SQLite file used before Postgres, imported once on first start;
+- `PROVENANCE_STATE_DIR`, the folder for the local served-table cache;
 - `PROVENANCE_MATCH_TABLE`, the committed base table;
-- `PROVENANCE_RUNTIME_TABLE`, the served table with live systems, which defaults to `match-table.runtime.json` beside the database;
+- `PROVENANCE_RUNTIME_TABLE`, the served-table cache, which defaults to `match-table.runtime.json` in the state folder;
 - `PROVENANCE_FOLLOW=off`, which disables following (the overlay from the database still applies);
 - `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;

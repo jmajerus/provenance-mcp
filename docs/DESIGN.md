@@ -44,10 +44,11 @@ Where this document and those differ, this document wins.
 | models.dev | external | Model ids, display names, makers |
 | Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
-| Match table | provenance-mcp, published | Versioned JSON built from the scheme, the models.dev snapshot, the overlay and the templates |
+| Match table | provenance-mcp, served | Versioned JSON: the committed table (models.dev snapshot, client rules, templates) with live systems and the database's overlay. Apps query the service; they don't keep copies |
+| Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
-| Python port | iasp-build | Build-time subset only. It vendors the table and fixtures, and a CI drift check compares them with ours |
+| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28) |
 | Stamp policy and audit | each write server | What earns credit and which write domains exist. The app's own audit table, if it keeps one, is its system of record |
 | Nothing | read-only apps and servers behind the managed portal | They don't stamp, and they don't call the service |
 
@@ -503,8 +504,7 @@ It does not edit systems or providers; terminology-mcp's editor does.
 - Edits take effect at once: the served table merges the stored overlay, and
   `sources.overlay` = `{revision, source: "service"}`.
 - *Export* writes `overlay.json` for committing back to the repo.
-- Vendoring consumers take the table from `GET /api/match-table`, not the
-  repo file.
+- Apps don't copy the table. They query the service live on the LAN.
 - Credit templates are shown read-only. They change in `data/credit.json`
   and a deploy, because their wording affects every app and CC's frozen parse
   rules.
@@ -515,8 +515,10 @@ list, and the `modelSuggestions` freeze kind.
 
 ## Match table, schema 1
 
-The match table is a single JSON file. It is published by provenance-mcp, and
-consumers vendor it or cache it for offline use.
+The match table is a single JSON document, served by provenance-mcp at
+`GET /api/match-table`. Apps on the cluster query the service rather than
+keep copies (John, 2026-11-28). The service keeps a local cache file of the
+served table; it isn't a copy for others.
 
 ```json
 {
@@ -593,10 +595,9 @@ consumers vendor it or cache it for offline use.
   The two data files hold the central editor's state until the editor exists.
   The builder is standard-library Python for now, and moves into the shared
   package later.
-- **Build-time consumers** such as iasp-build vendor the committed file at a
-  known commit.
-- **Runtime serving** for CC (an HTTP endpoint or a package artifact) is
-  still open question 4.
+- **Consumers** don't vendor the table. They query the service, which serves
+  the committed table merged with live systems and the database's overlay.
+- **Concept Clusters' pickers** read `GET /api/match-table` at run time.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
   labels and 8 flagged local exceptions. Revision 2 added "Muse Spark 2.0",
   the full form of "Spark 2.0". Three exceptions have a candidate models.dev
@@ -614,7 +615,7 @@ disagrees with a fixture, the fixture wins, and the prose gets fixed.
 - One file per area, each holding
   `{ "area": "…", "cases": [{ "id", "input", "params"?, "expect" }] }`:
 
-| File | Covers | Python port |
+| File | Covers | Ported elsewhere |
 |---|---|---|
 | `match-system.json` | label, alt label, case, the `(model…)` tail, retired terms, providers never matching, unknown name with tail | yes |
 | `resolve-model.json` | qualified id, bare id → maker not reseller, bare id with no maker, display name, overlay label both ways, unknown, `unlisted` | yes |
@@ -623,7 +624,9 @@ disagrees with a fixture, the fixture wins, and the prose gets fixed.
 | `credit-line.json` | `renderProvenanceL1` for every mode, list joining, `reviewedBy`, `maxLength` truncation, unnamed contributor suppression | yes |
 | `stamp.json` | client identity from frames, Claude-family rule, unidentified contributor, `creditWorthy` gating | no (JS only) |
 
-iasp-build vendors every file except `stamp.json` and runs them in pytest.
+The service's TypeScript rules run every file in `npm test`. The fixtures
+are the specification of the rules. iasp-build no longer ports them: builds
+call `/api/credit` (John, 2026-11-28), so there is one implementation.
 
 Fixture set 1 (2026-11-27) has every file except `stamp.json`. That file, and
 the Claude-family collapse and reasoning suffixes in credit lines, wait on
@@ -680,12 +683,14 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-27 | Credit templates are canonical. Local override only when absolutely necessary, explicit and logged. Parse rules stay app-local and frozen. |
 | 2026-11-27 | (a): the match table maps overlay labels ↔ models.dev ids both ways, so CC's stored picker labels need no migration. |
 | 2026-11-27 | provenance-mcp's design doc is canonical for everything shared. iasp-build's copy shrinks to its own parts. |
-| 2026-11-27 | The service runs on the LAN behind Cloudflare Access, like terminology-mcp: Node 22, TypeScript, SQLite, systemd. A Cloudflare MCP Server definition points at it, and it joins the Authoring MCP Portal. |
+| 2026-11-27 | The service runs on the LAN behind Cloudflare Access, like terminology-mcp: Node 22, TypeScript, systemd. A Cloudflare MCP Server definition points at it, and it joins the Authoring MCP Portal. (Storage moved from SQLite to Postgres on 2026-11-28.) |
 | 2026-11-27 | Agents get one tool, `probe_mcp_client`, moved from CC, for calibrating client identification. Stamping is never an agent tool call. |
 | 2026-11-28 | Provenance is a service, not an embedded package. Write servers that agents connect to directly call `POST /api/stamp`. Read-only apps and portal-fronted servers don't stamp. A self-hosted aggregating portal was rejected. |
 | 2026-11-28 | Client identification ranks the Access-attested OAuth redirect URI first, then clientInfo, `_meta` keys and user agent. |
 | 2026-11-28 | Raw client ids map to systems in provenance-mcp, never as vocabulary alternative labels. A reviewed `newSystem` may be proposed (explicitly, never automatically) as a provisional term. `generative-systems` gets `proposalSource: optional`. John confirms in the editor. |
 | 2026-11-28 | provenance-mcp follows `generative-systems` and serves a runtime table with live systems. |
+| 2026-11-28 | Storage is the cluster's Postgres: the `provenance` database and role on postgresql.localdomain. The superuser URL is used only to create them. Existing SQLite data was imported once. |
+| 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 
 ## Open questions
 
@@ -714,11 +719,10 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
    (Q116793893) and Copilot for Microsoft 365. Our `copilot` system is GitHub
    Copilot. Should either be added to the scheme? That's John's call, via
    terminology-mcp.
-4. **Match table for runtime consumers:** partly answered. The service now
-   serves `GET /api/match-table`, re-read whenever the file changes. Whether CC
-   reads it live with a vendored fallback, or only vendors it, is decided in step 4.
-5. **The central editor's UI and auth.** Hosting and storage are settled: LAN
-   behind Access, with SQLite. The editor itself isn't built.
+4. *(Settled 2026-11-28.)* Apps query `GET /api/match-table` live; nobody
+   vendors it.
+5. *(Settled 2026-11-28.)* The editor is `/admin` on the service. Storage is
+   the cluster's Postgres.
 6. **Named attribution through the portal.** Should clients that come
    through the portal be named? One way is "configured identity": a separate
    portal per client kind, whose server definitions carry a client tag in the
