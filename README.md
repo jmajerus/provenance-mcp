@@ -24,6 +24,7 @@ applications don't stamp.
 | `GET /api/offers/{system}`, `PUT /api/offers/{system}` | What one system's picker offers: `{mode: "open" \| "curated", entries: [overlay ids]}`. GET adds a `suggested` list for curating. |
 | `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
 | `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
+| `POST /api/clients/preview` | Evaluate a rule draft against a stored probe. Send the rule fields, `probeId`, and optional zero-based `position`. Returns the current and proposed match and the winning rule in each case. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
@@ -134,25 +135,29 @@ What a decision does:
 Open `/admin` on the LAN (`http://provenance-mcp.localdomain:8000/admin`), or
 through the server's Access hostname.
 
-- **Models** edits the model overlay. A picker label maps to a models.dev
-  id; search by id or name. A model models.dev doesn't list yet is a flagged
-  local exception. Changes take effect at once.
-  - *By model* edits entries. "Only for systems" makes an entry
+- **Models** edits the model overlay. Search the configured picker models, or
+  select **Add model** to open the editor beside the list. A picker label maps
+  to a models.dev ID or a local model. Changes take effect at once.
+  - *By model* edits entries. "Specific systems" makes an entry
     system-specific, such as Composer for Cursor. Naming a curated system
     there also ticks the entry in that system's list.
   - *By system* picks a system and ticks the entries its picker offers. An
     **open** system (the default) offers every general entry plus the
-    system-specific ones ticked for it. A **curated** system offers exactly
-    the ticked entries; entries added later aren't offered to it until
-    ticked. *Suggest* ticks the entries whose model the system's provider
+    system-specific ones ticked for it. The general entries are listed under
+    **Inherited models**. A **curated** system offers exactly the selected
+    entries. Use search to find models in the list. *Suggest* selects the entries whose model the system's provider
     makes, plus local entries named like them.
   - A change that would leave an entry offered by no system is refused: the
     served table can't express "nowhere", because an empty `systems` list
     means every system.
-- **Sightings** reviews client names and proposes new systems.
-- **Probes** shows calibration records paired with their check-ins, and
-  drafts rules from them.
-- **Clients** edits and orders the client identification rules.
+- **Sightings** opens on **Needs review**. Choose **Review** to link the client
+  to a system, propose a new one, or ignore the sighting. **All sightings**
+  includes reviewed clients and infrastructure.
+- **Probes** shows calibration records paired with their check-ins. **Make rule**
+  opens the draft beside the list of client rules, keeps the probe evidence
+  visible, and previews which rule wins at the chosen position.
+- **Clients** searches, edits, and orders identification rules. Choose a rule
+  to place a draft before it, or choose **At the end**.
 - **Stamps** shows the audit rows.
 - **Status** shows how far the service has followed `generative-systems`,
   with "follow now" and "accept held change", plus the systems and the

@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
@@ -36,7 +37,9 @@ test('the admin page is served with a strict content security policy', async () 
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type') ?? '', /text\/html/);
   assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
-  assert.match(await res.text(), /provenance-mcp admin/);
+  const page = await res.text();
+  assert.match(page, /provenance-mcp admin/);
+  assert.doesNotThrow(() => new Script(page.split('<script>')[1].split('</script>')[0]));
 });
 
 test('the admin page links a tab icon that is served as SVG', async () => {

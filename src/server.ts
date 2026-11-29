@@ -9,7 +9,7 @@ import { OfferConflict, REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sig
   type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
-import type { Follower } from './follow.js';
+import { StaleOfferRecovery, UnofferedModels, type Follower, type OfferRecovery } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
 import { N as normalise } from './rules/table.js';
@@ -22,8 +22,8 @@ import { resolve, fields as contributorFields, type Contributor } from './rules/
 import { bylineName, renderCreditLine } from './rules/credit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
-import { suggestFromProbe, validateClientRule } from './client-rules.js';
-import { isOffered, servedSystems, suggestOffers, unoffered, type Curated, type OfferEntry } from './offers.js';
+import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
+import { isOffered, suggestOffers, unoffered, type Curated, type OfferEntry } from './offers.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -52,7 +52,7 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(text);
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, empty?: Record<string, never>): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -60,6 +60,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
     if (total > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large.');
     chunks.push(chunk as Buffer);
   }
+  if (!total && empty) return empty;
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw new HttpError(400, 'Request body is not valid JSON.'); }
 }
@@ -71,17 +72,18 @@ const header = (req: IncomingMessage, name: string) => {
 
 /** Match table, re-read when the file changes so a rebuilt table is served without a restart. */
 class MatchTable {
-  private mtime = 0;
+  private fileVersion = '';
   private text = '';
   private sources: unknown = null;
   private table: Table | null = null;
   constructor(private path: string) {}
   current() {
-    const mtime = statSync(this.path).mtimeMs;
-    if (mtime !== this.mtime) {
+    const { ino, mtimeMs } = statSync(this.path);
+    const fileVersion = `${ino}:${mtimeMs}`;
+    if (fileVersion !== this.fileVersion) {
       const text = readFileSync(this.path, 'utf8');
       const table = new Table(JSON.parse(text) as MatchTableData);
-      this.text = text; this.sources = table.t.sources ?? null; this.table = table; this.mtime = mtime;
+      this.text = text; this.sources = table.t.sources ?? null; this.table = table; this.fileVersion = fileVersion;
     }
     return { text: this.text, sources: this.sources, table: this.table! };
   }
@@ -157,7 +159,7 @@ export function createApp(options: AppOptions) {
     if (!s) return null;
     const review = classifySighting(table.current().table, s);
     if (!review || (review.status === s.status && (review.system ?? null) === s.system && (review.note ?? null) === s.note)) return s;
-    return store.setReview(key, review);
+    return (await store.setReview(key, review, { onlyIfAutomatic: true })) ?? store.getSighting(key);
   };
   const reclassifyAll = async () => {
     let changed = 0;
@@ -495,6 +497,38 @@ export function createApp(options: AppOptions) {
     return send(res, status, { ...body, revision: await store.clientRulesRevision(), reclassified });
   }
 
+  async function previewClientRule(req: IncomingMessage, res: ServerResponse) {
+    if (!(await store.clientRulesSeeded())) throw new HttpError(409, 'Restart the service to seed client rules.');
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const probeId = body?.probeId;
+    const position = body?.position;
+    if (typeof probeId !== 'number' || !Number.isSafeInteger(probeId) || probeId < 1) throw new HttpError(400, 'Choose a probe to preview.');
+    if (position !== undefined && (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 0)) {
+      throw new HttpError(400, 'position must be a whole number from 0.');
+    }
+    const probe = await store.getProbe(probeId);
+    if (!probe) throw new HttpError(404, 'No such probe.');
+    const [entries, reviewed, checkIns] = await Promise.all([
+      store.listClientRules(), store.reviewedNames(),
+      probe.userAgent ? store.checkInsNear(probe.userAgent, new Date(probe.capturedAt)) : [],
+    ]);
+    const t = table.current().table;
+    let draft;
+    try { draft = validateClientRule(t, body); } catch (error) { throw new HttpError(400, (error as Error).message); }
+    const frame = probeFrame(probe, checkIns[0]);
+    const currentRules = t.t.clients ?? [];
+    const proposedRules = entries.map(e => e.rule);
+    proposedRules.splice(Math.min(position ?? proposedRules.length, proposedRules.length), 0, draft);
+    const preview = (rules: typeof proposedRules) => {
+      let winner = null;
+      const identity = identify(t, frame, reviewed, rules, rule => {
+        winner = { position: rules.indexOf(rule) + 1, system: rule.system, draft: rule === draft };
+      });
+      return { system: identity.system, matched: identity.matched, via: identity.via, winner };
+    };
+    return send(res, 200, { current: preview(currentRules), proposed: preview(proposedRules) });
+  }
+
   const clientsFile = options.clientsFilePath ?? fileURLToPath(new URL('../data/clients.json', import.meta.url));
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -531,8 +565,11 @@ export function createApp(options: AppOptions) {
       const slugs = table.current().table.t.systems.map(x => x.slug);
       return send(res, 200, { revision: await store.overlayRevision(),
         curated: Object.fromEntries([...curated].map(([k, v]) => [k, [...v]])),
-        // offeredTo: the systems whose pickers offer the entry, or null for every system.
-        entries: entries.map(e => { const to = servedSystems(e, curated, slugs); return { ...e, offeredTo: to.length ? to : null }; }) });
+        // offeredTo is null for a general entry offered everywhere and empty when no picker offers it.
+        entries: entries.map(e => {
+          const to = slugs.filter(slug => isOffered(slug, e, curated));
+          return { ...e, offeredTo: !e.systems.length && to.length && to.length === slugs.length ? null : to };
+        }) });
     }
     const offers = /^\/api\/offers\/([a-z0-9-]+)$/.exec(path);
     if (offers && req.method === 'GET') return send(res, 200, await offersFor(offers[1]));
@@ -596,7 +633,19 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/follow/resolve' && req.method === 'POST') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
-      return send(res, 200, await options.follower.resolveHold());
+      const body = await readJson(req, {}) as { offerRecovery?: Partial<OfferRecovery> } | null;
+      const recovery = body?.offerRecovery;
+      if (recovery !== undefined && (!recovery || typeof recovery.log !== 'string' || typeof recovery.version !== 'number'
+        || !Number.isSafeInteger(recovery.version) || !Array.isArray(recovery.labels)
+        || recovery.labels.some(label => typeof label !== 'string'))) {
+        throw new HttpError(400, 'Offer recovery requires the checked log, version, and model labels.');
+      }
+      try { return send(res, 200, await options.follower.resolveHold(recovery as OfferRecovery | undefined)); }
+      catch (error) {
+        if (error instanceof UnofferedModels) return send(res, 409, { error: error.message, offerRecovery: error.recovery });
+        if (error instanceof StaleOfferRecovery) throw new HttpError(409, error.message);
+        throw error;
+      }
     }
     const review = /^\/api\/sightings\/([^/]+)\/review$/.exec(path);
     if (review && req.method === 'POST') return handleReview(decodeURIComponent(review[1]), req, res);
@@ -631,6 +680,7 @@ export function createApp(options: AppOptions) {
         infrastructure: file.infrastructure ?? table.current().table.t.infrastructure ?? [],
       }, { 'content-disposition': 'attachment; filename="clients.json"' });
     }
+    if (path === '/api/clients/preview' && req.method === 'POST') return previewClientRule(req, res);
     if (path === '/api/clients' && req.method === 'POST') return saveClientRule(req, res);
     const clientItem = /^\/api\/clients\/(\d+)$/.exec(path);
     if (clientItem && req.method === 'PUT') return saveClientRule(req, res, Number(clientItem[1]));
