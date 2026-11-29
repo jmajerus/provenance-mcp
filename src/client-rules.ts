@@ -1,0 +1,108 @@
+import type { ClientFingerprint, Table } from './rules/table.js';
+import { identify, systemByName, type IdentifiedVia } from './rules/identify.js';
+import type { ProbeRecord, Sighting, SightingStatus } from './store.js';
+
+const LIST_FIELDS = ['nameEquals', 'titleEquals', 'metaKeys', 'userAgentEquals', 'redirectHosts'] as const;
+const MAX_ITEMS = 20;
+const MAX_ITEM = 200;
+
+/**
+ * Validate a client rule from the admin page. Returns the clean rule, or throws an Error whose message is
+ * safe to show. A rule names an existing system and has at least one matcher.
+ */
+export function validateClientRule(table: Table, raw: unknown): ClientFingerprint {
+  const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  const system = text(body.system, 64);
+  if (!system || !table.systemsBySlug.has(system)) throw new Error('system must be an existing generative-systems system slug.');
+  const rule: ClientFingerprint = { system };
+  const creditAs = text(body.creditAs, 64);
+  if (creditAs) {
+    if (!table.systemsBySlug.has(creditAs)) throw new Error('creditAs must be an existing system slug.');
+    if (creditAs !== system) rule.creditAs = creditAs;
+  }
+  for (const field of LIST_FIELDS) {
+    const value = body[field];
+    if (value === undefined || value === null) continue;
+    if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw new Error(`${field} must be a list of strings.`);
+    const items = [...new Set(value.map(v => (field === 'redirectHosts' ? v.trim().toLowerCase() : v.trim())).filter(Boolean))];
+    if (items.length > MAX_ITEMS || items.some(v => v.length > MAX_ITEM)) {
+      throw new Error(`${field} takes at most ${MAX_ITEMS} entries of at most ${MAX_ITEM} characters.`);
+    }
+    if (items.length) rule[field] = items;
+  }
+  const pattern = text(body.namePattern, MAX_ITEM + 1);
+  if (pattern) {
+    if (pattern.length > MAX_ITEM) throw new Error(`namePattern is longer than ${MAX_ITEM} characters.`);
+    try { new RegExp(pattern, 'i'); } catch { throw new Error('namePattern is not a valid regular expression.'); }
+    rule.namePattern = pattern;
+  }
+  if (!LIST_FIELDS.some(f => rule[f]?.length) && !rule.namePattern) {
+    throw new Error('A rule needs at least one matcher: a name, name pattern, title, meta key, user agent or redirect host.');
+  }
+  const note = text(body.note, 500);
+  if (note) rule.note = note;
+  return rule;
+}
+
+export interface CheckIn {
+  key: string; name: string; title: string | null; version: string | null; lastSeen: string;
+  status: SightingStatus; system: string | null;
+}
+
+export interface ProbeSuggestion {
+  /** initialize check-ins from the same user agent, nearest in time first. The first is the likely pair. */
+  checkIns: CheckIn[];
+  /** How the service identifies this client today, from the probe plus its likely check-in. */
+  identifiesAs: { system: string | null; matched: string | null; via: IdentifiedVia | null };
+  /** The gateway this probe came through, when it is infrastructure: there is no client to write a rule for. */
+  infrastructure: string | null;
+  /** A pre-filled rule for the admin page, or null for infrastructure. */
+  draft: ClientFingerprint | null;
+}
+
+const isLoopback = (host: string) => host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./.test(host);
+/** Protocol-defined meta keys say nothing about which client sent them. */
+const isGenericMetaKey = (key: string) => key.startsWith('io.modelcontextprotocol/') || key === 'progressToken';
+
+/**
+ * Pair a probe with the client's initialize check-in and draft a rule from both. The probe carries what each
+ * call sends (meta keys, user agent, Access OAuth fields); the client's name usually only arrives in
+ * initialize, which the stateless server records as a sighting. They're paired by user agent and time.
+ */
+export function suggestFromProbe(table: Table, probe: ProbeRecord, sightings: Sighting[],
+  reviewed?: ReadonlyMap<string, string>): ProbeSuggestion {
+  const at = Date.parse(probe.capturedAt);
+  const checkIns: CheckIn[] = probe.userAgent
+    ? sightings.filter(s => s.sources.includes('initialize') && s.userAgents.includes(probe.userAgent!))
+      .sort((a, b) => Math.abs(Date.parse(a.lastSeen) - at) - Math.abs(Date.parse(b.lastSeen) - at))
+      .slice(0, 3)
+      .map(s => ({ key: s.key, name: s.names[0], title: s.titles[0] ?? null, version: s.versions.at(-1) ?? null,
+        lastSeen: s.lastSeen, status: s.status, system: s.system }))
+    : [];
+  const infra = (table.t.infrastructure ?? []).find(r => (probe.userAgent && r.userAgentEquals?.includes(probe.userAgent))
+    || (probe.client.name && r.nameEquals?.includes(probe.client.name)));
+  const pair = checkIns[0];
+  const name = probe.client.name ?? pair?.name ?? null;
+  const title = probe.client.title ?? pair?.title ?? null;
+  const oauth = (probe.access?.claims?.oauth as { fields?: Record<string, unknown> } | undefined)?.fields;
+  const redirectUri = typeof oauth?.client_redirect_uri === 'string' ? oauth.client_redirect_uri : null;
+  const id = identify(table, { clientInfo: { name, title }, userAgent: probe.userAgent, metaKeys: probe.metaKeys,
+    oauth: { redirectUri } }, reviewed);
+  const identifiesAs = { system: id.system, matched: id.matched, via: id.via };
+  if (infra) return { checkIns, identifiesAs, infrastructure: infra.label, draft: null };
+
+  let host = '';
+  try { host = redirectUri ? new URL(redirectUri).hostname.toLowerCase() : ''; } catch { host = ''; }
+  const metaKeys = probe.metaKeys.filter(k => !isGenericMetaKey(k));
+  const guess = id.matched ?? (probe.label ? systemByName(table, probe.label) : undefined) ?? pair?.system ?? '';
+  const day = probe.capturedAt.slice(0, 10);
+  const draft: ClientFingerprint = {
+    system: guess,
+    ...(name ? { nameEquals: [name] } : {}),
+    ...(metaKeys.length ? { metaKeys } : {}),
+    ...(host && !isLoopback(host) ? { redirectHosts: [host] } : {}),
+    note: `From probe${probe.label ? ` "${probe.label}"` : ''} (${day})${probe.userAgent ? `, user agent ${probe.userAgent}` : ''}.`,
+  };
+  return { checkIns, identifiesAs, infrastructure: null, draft };
+}

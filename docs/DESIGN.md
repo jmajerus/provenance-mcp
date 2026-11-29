@@ -306,9 +306,10 @@ POST /api/stamp
   `initialize`'s clientInfo.
 - **`oauth`** comes from the Cloudflare Access token's `oauth` claim. Access
   signs it, so the app passes what it already verified.
-- **Client identification** uses the match table's `clients` rules
-  (`data/clients.json`), in priority order; the first match wins. Each rule
-  can match on:
+- **Client identification** uses the match table's `clients` rules, in
+  priority order; the first match wins. The service's database holds them,
+  seeded once from `data/clients.json`, and the admin page edits them. Each
+  rule can match on:
   - the Access-attested redirect URI host, e.g. `claude.ai` → Claude;
   - `clientInfo` name, name pattern or title;
   - `_meta` keys, e.g. Copilot's `vscode.*`;
@@ -316,6 +317,13 @@ POST /api/stamp
 
   The rules are Concept Clusters' fingerprints, ported, plus measured
   redirect URIs.
+
+  Order: rules that match on anything but the user agent, then reviewed
+  names (`altLabel` sightings), then a client name that is exactly a
+  system's slug or label (via `systemName`), then user-agent-only rules.
+  Slugs are client ids, so a client that names itself by its slug, such as
+  OpenCode's `opencode`, needs no rule. Alternative labels don't count: they
+  are written names, not client ids.
 - **Model and reasoning hints are observations, not attestations.** An
   observed model (Codex turn metadata, Muse's client name) beats a
   self-declared `clientInfo.model`.
@@ -438,7 +446,7 @@ sighting.
   seen, sources, first and last seen, count. Repeat sightings merge by
   normalised name. Intake is rate-limited per name, and on new names overall.
 - **Automatic status:** `known` when the table's client rules recognise the
-  name, `infrastructure` for gateways (`infrastructure` in the match table,
+  name or it is a system's slug or label, `infrastructure` for gateways (`infrastructure` in the match table,
   e.g. the Cloudflare MCP portal), otherwise `unreviewed`. A reviewer's
   decision is never overwritten by classification.
 - **Effects of a decision (2026-11-28):**
@@ -508,8 +516,19 @@ It does not edit systems or providers; terminology-mcp's editor does.
 - Credit templates are shown read-only. They change in `data/credit.json`
   and a deploy, because their wording affects every app and CC's frozen parse
   rules.
-- The page also reviews sightings, and shows stamps, probes and the follow
-  status.
+- Client identification rules are stored the same way: seeded once from
+  `data/clients.json`, edited and reordered on the page, served with
+  `sources.clients` = `{revision, source: "service"}`, exported as
+  `clients.json`. Infrastructure rules stay in the file (John, 2026-11-28).
+- **Probes to rules.** The server is stateless, so a probe's tool call and
+  the client's `initialize` arrive in separate requests. The probe carries
+  meta keys, user agent and Access OAuth fields; the client's name usually
+  only comes in `initialize`, as a check-in sighting. The page pairs them by
+  user agent, nearest in time first, and drafts a rule from both: the
+  check-in name, vendor meta keys (not `io.modelcontextprotocol/*`), and the
+  redirect host unless it's a loopback address. A probe through
+  infrastructure gets no draft. Nothing is saved until the reviewer saves it.
+- The page also reviews sightings, and shows stamps and the follow status.
 It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
 list, and the `modelSuggestions` freeze kind.
 
@@ -576,7 +595,8 @@ served table; it isn't a copy for others.
   reports itself as `claude-code`, so a session's kind isn't always knowable.
   It is informational and isn't used in matching.
 - **`clients`** (additive in schema 1) holds the client identification
-  rules from `data/clients.json`, used by the stamping service. iasp-build
+  rules from the service's database (seeded from `data/clients.json`), used
+  by the stamping service. iasp-build
   ignores it.
 - **`overlay[].systems`** scopes picker choices only. It does not restrict
   matching. If it's missing, the entry applies to every system.
@@ -691,6 +711,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | provenance-mcp follows `generative-systems` and serves a runtime table with live systems. |
 | 2026-11-28 | Storage is the cluster's Postgres: the `provenance` database and role on postgresql.localdomain. The superuser URL is used only to create them. Existing SQLite data was imported once. |
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
+| 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
 
 ## Open questions
 

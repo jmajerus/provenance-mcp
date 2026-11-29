@@ -1,11 +1,11 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { MatchTable } from './rules/table.js';
+import type { ClientFingerprint, MatchTable } from './rules/table.js';
 import type { Store } from './store.js';
 
 /**
  * Follows generative-systems on terminology-mcp as subscriber `provenance-mcp` (terminology-mcp
  * docs/following-changes.md, "A subscriber's loop"), and keeps a runtime match table: the committed table
- * (models, overlay, client rules, credit templates) with systems and providers from the live scheme.
+ * (models, credit templates) with systems and providers from the live scheme, and the database's overlay and client rules.
  */
 export const SCHEME = 'generative-systems';
 export const SUBSCRIBER = 'provenance-mcp';
@@ -42,6 +42,9 @@ export function systemsFromSnapshot(terms: StateTerm[], sets: StateSet[] = []) {
   })).sort((a, b) => a.slug.localeCompare(b.slug));
   return { providers, systems };
 }
+
+/** The served table carries rules without their notes, as scripts/build_match_table.py writes them. */
+const stripNote = ({ note: _note, ...rule }: ClientFingerprint) => rule;
 
 /** Changes provenance-mcp won't apply on its own: a published system slug is frozen, and the scheme must exist. */
 function holdFor(change: Change, snapshot: Snapshot | null): FollowStatus['blocked'] {
@@ -103,6 +106,12 @@ export class Follower {
         overlay: (await this.opts.store.listOverlay()).map(e => ({ label: e.label, model: e.model,
           ...(e.local ? { local: true } : {}), ...(e.systems.length ? { systems: e.systems } : {}) })),
         sources: { ...table.sources, overlay: { revision: await this.opts.store.overlayRevision(), source: 'service' } } };
+    }
+    // Client rules likewise, once seeded from data/clients.json. Infrastructure rules stay in the committed table.
+    if (await this.opts.store.clientRulesSeeded()) {
+      table = { ...table,
+        clients: (await this.opts.store.listClientRules()).map(e => stripNote(e.rule)),
+        sources: { ...table.sources, clients: { revision: await this.opts.store.clientRulesRevision(), source: 'service' } } };
     }
     const text = JSON.stringify(table, null, 1) + '\n';
     if (existsSync(this.opts.runtimeTablePath) && readFileSync(this.opts.runtimeTablePath, 'utf8') === text) return false;

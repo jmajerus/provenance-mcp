@@ -1,6 +1,6 @@
 /**
- * provenance-mcp admin page: the central editor for the model overlay, sightings review, and read-only views
- * of stamps, probes, follow status and credit templates. Plain HTML/JS against this service's JSON API; all
+ * provenance-mcp admin page: the central editor for the model overlay, client identification rules and
+ * sightings review, rules drafted from probes, and read-only views of stamps, follow status and credit templates. Plain HTML/JS against this service's JSON API; all
  * text is inserted with textContent.
  */
 export const ADMIN_PAGE = `<!doctype html>
@@ -44,6 +44,7 @@ export const ADMIN_PAGE = `<!doctype html>
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { color: var(--bad); }
   .bar { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  .bar.tight { flex-wrap: nowrap; gap: 4px; margin: 0; }
   #toast { position: fixed; bottom: 16px; right: 16px; padding: 10px 14px; border-radius: 8px; background: var(--fg);
     color: var(--bg); opacity: 0; transition: opacity .2s; max-width: 50ch; }
   #toast.show { opacity: 1; } #toast.bad { background: var(--bad); color: #fff; }
@@ -60,6 +61,7 @@ export const ADMIN_PAGE = `<!doctype html>
     <button role="tab" data-tab="sightings">Sightings</button>
     <button role="tab" data-tab="stamps">Stamps</button>
     <button role="tab" data-tab="probes">Probes</button>
+    <button role="tab" data-tab="clients">Clients</button>
     <button role="tab" data-tab="status">Status</button>
   </nav>
 </header>
@@ -103,8 +105,36 @@ export const ADMIN_PAGE = `<!doctype html>
 
 <section id="probes" hidden>
   <p class="help">probe_mcp_client calibration records: how each client identifies itself. Connect a new client directly
-  (not through the portal) and ask it to call the probe with a label.</p>
-  <table><thead><tr><th>When</th><th>Label</th><th>clientInfo</th><th>User agent</th><th>Meta keys</th><th>Access OAuth</th></tr></thead><tbody id="probe-rows"></tbody></table>
+  (not through the portal) and ask it to call the probe with a label. Each probe is paired with the initialize
+  check-in from the same user agent, which carries the client's name. <b>Make rule</b> drafts a client rule from both.</p>
+  <table><thead><tr><th>When</th><th>Label</th><th>Check-in</th><th>User agent</th><th>Meta keys</th><th>Access OAuth</th><th>Identifies as</th><th></th></tr></thead><tbody id="probe-rows"></tbody></table>
+</section>
+
+<section id="clients" hidden>
+  <p class="help">Client identification rules, in priority order: the first rule that matches a call wins. A client
+  whose name is a system's slug or label (e.g. <span class="mono">opencode</span>) needs no rule. Put rules for
+  specific extensions above an editor's generic rule (e.g. above Copilot's Visual Studio Code rule). Edits take
+  effect at once and reclassify sightings. <span id="clients-rev" class="muted"></span>
+  <a href="/api/clients/export">Export clients.json</a></p>
+  <form class="row" id="client-form">
+    <input type="hidden" name="id">
+    <label>System <input name="system" list="system-options" size="16" required placeholder="slug"></label>
+    <label>Credit as <input name="creditAs" list="system-options" size="12" placeholder="(same)"></label>
+    <label>Client names (exact) <input name="nameEquals" size="22" placeholder="comma-separated"></label>
+    <label>Name pattern (regex, i) <input name="namePattern" size="18"></label>
+    <label>Titles <input name="titleEquals" size="14"></label>
+    <label>Meta keys (any) <input name="metaKeys" size="24"></label>
+    <label>User agents (exact) <input name="userAgentEquals" size="16"></label>
+    <label>Redirect hosts <input name="redirectHosts" size="16"></label>
+    <label>Note <input name="note" maxlength="500" size="30"></label>
+    <label>Position <input name="position" type="number" min="1" size="4" placeholder="end"></label>
+    <button class="act primary" type="submit" id="client-save">Add</button>
+    <button class="act" type="button" id="client-cancel" hidden>Cancel</button>
+  </form>
+  <p class="muted" id="client-context"></p>
+  <table><thead><tr><th>#</th><th>System</th><th>Matches</th><th>Note</th><th></th></tr></thead><tbody id="client-rows"></tbody></table>
+  <h2>Infrastructure <span class="muted">(read-only; data/clients.json and deploy)</span></h2>
+  <table><thead><tr><th>Gateway</th><th>Matches</th></tr></thead><tbody id="infra-rows"></tbody></table>
 </section>
 
 <section id="status" hidden>
@@ -145,18 +175,19 @@ let systems = [];
 
 // Tabs
 const loaders = {};
-for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => {
-  for (const o of document.querySelectorAll('nav button')) o.setAttribute('aria-selected', String(o === b));
-  for (const s of document.querySelectorAll('main section')) s.hidden = s.id !== b.dataset.tab;
-  loaders[b.dataset.tab]?.();
-});
+async function openTab(tab) {
+  for (const o of document.querySelectorAll('nav button')) o.setAttribute('aria-selected', String(o.dataset.tab === tab));
+  for (const s of document.querySelectorAll('main section')) s.hidden = s.id !== tab;
+  await loaders[tab]?.();
+}
+for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => { openTab(b.dataset.tab); });
 
 async function loadSystems() {
   const r = await api('/api/systems');
   systems = r.systems;
   const s = r.sources || {};
   $('#sources').textContent = 'generative-systems v' + (s.generativeSystems?.version ?? '?') + ' · models.dev ' +
-    (s.modelsDev?.snapshot ?? '?') + ' · overlay r' + (s.overlay?.revision ?? '?');
+    (s.modelsDev?.snapshot ?? '?') + ' · overlay r' + (s.overlay?.revision ?? '?') + (s.clients ? ' · clients r' + s.clients.revision : '');
   $('#system-options').replaceChildren(...systems.map(x => el('option', { value: x.slug, text: x.label })));
   return r;
 }
@@ -270,14 +301,94 @@ async function loadProbes() {
   const r = await api('/api/probes');
   $('#probe-rows').replaceChildren(...r.probes.map(p => {
     const oauth = p.access?.claims?.oauth?.fields;
+    const sg = p.suggestion || {};
+    const pair = (sg.checkIns || [])[0];
+    const checkIn = p.client.name
+      ? el('span', { class: 'mono', text: [p.client.name, p.client.title, p.client.version].filter(Boolean).join(' · ') })
+      : pair ? el('div', {}, el('span', { class: 'mono', text: [pair.name, pair.version].filter(Boolean).join(' · ') }),
+          el('div', { class: 'muted', text: 'initialize, ' + when(pair.lastSeen) + ((sg.checkIns.length > 1) ? ' (+' + (sg.checkIns.length - 1) + ' more)' : '') }))
+      : el('span', { class: 'muted', text: '—' });
+    const ident = sg.infrastructure ? pill('infrastructure')
+      : sg.identifiesAs?.system ? el('div', {}, el('span', { class: 'mono', text: sg.identifiesAs.system }), el('div', { class: 'muted', text: sg.identifiesAs.via }))
+      : pill('unidentified', 'unreviewed');
+    const make = sg.draft ? el('button', { class: 'act', text: 'Make rule', onclick: () => {
+      openTab('clients').then(() => fillClientForm(sg.draft, null,
+        'Drafted from probe ' + (p.label ? '"' + p.label + '" ' : '') + 'of ' + when(p.capturedAt) +
+        (sg.identifiesAs?.system ? '. Already identified as ' + sg.identifiesAs.system + ' via ' + sg.identifiesAs.via + '.' : '.')));
+    } }) : null;
     return el('tr', {},
-      el('td', { text: when(p.capturedAt) }), el('td', { text: p.label || '' }),
-      el('td', { class: 'mono', text: [p.client.name, p.client.title, p.client.version].filter(Boolean).join(' · ') || '—' }),
+      el('td', { text: when(p.capturedAt) }), el('td', { text: p.label || '' }), el('td', {}, checkIn),
       el('td', { class: 'mono', text: p.userAgent || '' }), el('td', { class: 'mono', text: p.metaKeys.join(', ') }),
-      el('td', { class: 'mono', text: oauth ? (oauth.client_redirect_uri || oauth.client_id || '') : '—' }));
+      el('td', { class: 'mono', text: oauth ? (oauth.client_redirect_uri || oauth.client_id || '') : '—' }),
+      el('td', {}, ident), el('td', {}, make));
   }));
 }
 loaders.probes = loadProbes;
+
+// Clients
+const cform = $('#client-form');
+const LISTS = ['nameEquals', 'titleEquals', 'metaKeys', 'userAgentEquals', 'redirectHosts'];
+const splitList = v => v.split(',').map(x => x.trim()).filter(Boolean);
+function resetClientForm() { cform.reset(); cform.id.value = ''; $('#client-save').textContent = 'Add'; $('#client-cancel').hidden = true; $('#client-context').textContent = ''; }
+$('#client-cancel').addEventListener('click', resetClientForm);
+function fillClientForm(rule, entry, context) {
+  resetClientForm();
+  cform.system.value = rule.system || ''; cform.creditAs.value = rule.creditAs || '';
+  for (const f of LISTS) cform[f].value = (rule[f] || []).join(', ');
+  cform.namePattern.value = rule.namePattern || ''; cform.note.value = rule.note || '';
+  if (entry) { cform.id.value = entry.id; cform.position.value = entry.position + 1; $('#client-save').textContent = 'Save'; }
+  $('#client-cancel').hidden = false;
+  $('#client-context').textContent = context || '';
+  (rule.system ? cform.nameEquals : cform.system).focus();
+}
+cform.addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = { system: cform.system.value.trim(), creditAs: cform.creditAs.value.trim() || null,
+    namePattern: cform.namePattern.value.trim() || null, note: cform.note.value.trim() || null };
+  for (const f of LISTS) body[f] = splitList(cform[f].value);
+  if (cform.position.value) body.position = Math.max(0, Number(cform.position.value) - 1);
+  try {
+    const id = cform.id.value;
+    const r = await api(id ? '/api/clients/' + id : '/api/clients', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    toast((id ? 'Saved' : 'Added') + (r.reclassified ? '; ' + r.reclassified + ' sighting(s) reclassified' : ''));
+    resetClientForm(); loadClients();
+  } catch (err) { toast(err.message, true); }
+});
+const describeRule = r => {
+  const parts = [];
+  if (r.redirectHosts) parts.push('redirect host ' + r.redirectHosts.join(' | '));
+  if (r.nameEquals) parts.push('name = ' + r.nameEquals.join(' | '));
+  if (r.namePattern) parts.push('name ~ /' + r.namePattern + '/i');
+  if (r.titleEquals) parts.push('title = ' + r.titleEquals.join(' | '));
+  if (r.metaKeys) parts.push('meta key ' + r.metaKeys.join(' | '));
+  if (r.userAgentEquals) parts.push('user agent = ' + r.userAgentEquals.join(' | '));
+  return parts;
+};
+async function moveRule(entry, position) {
+  try { await api('/api/clients/' + entry.id, { method: 'PUT', body: JSON.stringify({ moveOnly: true, position }) }); loadClients(); }
+  catch (err) { toast(err.message, true); }
+}
+async function loadClients() {
+  const r = await api('/api/clients');
+  $('#clients-rev').textContent = r.seeded ? 'Revision ' + r.revision + ', ' + r.entries.length + ' rules.' : 'Not seeded yet: restart the service.';
+  const last = r.entries.length - 1;
+  $('#client-rows').replaceChildren(...r.entries.map(e => el('tr', {},
+    el('td', { class: 'muted', text: e.position + 1 }),
+    el('td', {}, el('span', { class: 'mono', text: e.rule.system }), e.rule.creditAs ? el('div', { class: 'muted', text: 'credit as ' + e.rule.creditAs }) : null),
+    el('td', { class: 'mono' }, ...describeRule(e.rule).map(t => el('div', { text: t }))),
+    el('td', { class: 'muted', text: e.rule.note || '' }),
+    el('td', {}, el('div', { class: 'bar tight' },
+      el('button', { class: 'act', text: '↑', title: 'Move up', disabled: e.position === 0 ? '' : null, onclick: () => moveRule(e, e.position - 1) }),
+      el('button', { class: 'act', text: '↓', title: 'Move down', disabled: e.position === last ? '' : null, onclick: () => moveRule(e, e.position + 1) }),
+      el('button', { class: 'act', text: 'Edit', onclick: () => fillClientForm(e.rule, e, 'Editing rule ' + (e.position + 1) + '.') }),
+      el('button', { class: 'act danger', text: 'Delete', onclick: async () => {
+        if (!confirm('Delete rule ' + (e.position + 1) + ' (' + e.rule.system + ')?')) return;
+        try { await api('/api/clients/' + e.id, { method: 'DELETE' }); toast('Deleted'); loadClients(); } catch (err) { toast(err.message, true); }
+      } }))))));
+  $('#infra-rows').replaceChildren(...r.infrastructure.map(i => el('tr', {}, el('td', { text: i.label }),
+    el('td', { class: 'mono' }, ...describeRule(i).map(t => el('div', { text: t }))))));
+}
+loaders.clients = loadClients;
 
 // Status
 $('#follow-tick').addEventListener('click', async () => { try { await api('/api/follow/tick', { method: 'POST', body: '{}' }); toast('Followed'); loadStatus(); } catch (err) { toast(err.message, true); } });

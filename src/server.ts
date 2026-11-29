@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
@@ -20,6 +21,7 @@ import { resolve, fields as contributorFields, type Contributor } from './rules/
 import { bylineName, renderCreditLine } from './rules/credit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
+import { suggestFromProbe, validateClientRule } from './client-rules.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -32,6 +34,8 @@ export interface AppOptions {
   limiter?: SightingLimiter;
   /** Follows generative-systems and keeps the runtime table at matchTablePath current. */
   follower?: Follower;
+  /** The repo's data/clients.json, for its infrastructure rules and note on export. */
+  clientsFilePath?: string;
   /** Test hook: JWKS for Access tokens. */
   keys?: JWTVerifyGetKey;
 }
@@ -412,6 +416,31 @@ export function createApp(options: AppOptions) {
     return send(res, id === undefined ? 201 : 200, { entry, revision: await store.overlayRevision() });
   }
 
+  /** Add (no id) or edit a client rule, optionally moving it. The served table is rebuilt and sightings reclassified. */
+  async function saveClientRule(req: IncomingMessage, res: ServerResponse, id?: number) {
+    if (!(await store.clientRulesSeeded())) throw new HttpError(409, 'Client rules are not seeded yet: restart the service to seed them from data/clients.json.');
+    const existing = id === undefined ? null : await store.getClientRule(id);
+    if (id !== undefined && !existing) throw new HttpError(404, 'No such client rule.');
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const position = body?.position;
+    if (position !== undefined && (!Number.isInteger(position) || (position as number) < 0)) throw new HttpError(400, 'position must be a whole number from 0.');
+    let rule;
+    if (body?.moveOnly === true && existing) rule = existing.rule;
+    else {
+      try { rule = validateClientRule(table.current().table, body); } catch (error) { throw new HttpError(400, (error as Error).message); }
+    }
+    const entry = await store.saveClientRule(rule, { id, position: position as number | undefined });
+    return afterClientRules(res, id === undefined ? 201 : 200, { entry });
+  }
+
+  async function afterClientRules(res: ServerResponse, status: number, body: Record<string, unknown>) {
+    await options.follower?.rebuildTable();
+    const reclassified = await reclassifyAll();
+    return send(res, status, { ...body, revision: await store.clientRulesRevision(), reclassified });
+  }
+
+  const clientsFile = options.clientsFilePath ?? fileURLToPath(new URL('../data/clients.json', import.meta.url));
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -504,7 +533,31 @@ export function createApp(options: AppOptions) {
         userAgent: body.userAgent ?? null }, 'forward');
       return send(res, s ? 202 : 429, s ? { accepted: true, key: s.key } : { accepted: false, error: 'Rate limited.' });
     }
-    if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: await store.listProbes() });
+    if (path === '/api/probes' && req.method === 'GET') {
+      const [probes, sightings, reviewed] = await Promise.all([store.listProbes(), store.listSightings(), store.reviewedNames()]);
+      const t = table.current().table;
+      return send(res, 200, { probes: probes.map(p => ({ ...p, suggestion: suggestFromProbe(t, p, sightings, reviewed) })) });
+    }
+    if (path === '/api/clients' && req.method === 'GET') {
+      return send(res, 200, { seeded: await store.clientRulesSeeded(), revision: await store.clientRulesRevision(),
+        entries: await store.listClientRules(), infrastructure: table.current().table.t.infrastructure ?? [] });
+    }
+    if (path === '/api/clients/export' && req.method === 'GET') {
+      const file = existsSync(clientsFile) ? JSON.parse(readFileSync(clientsFile, 'utf8')) as Record<string, unknown> : {};
+      return send(res, 200, {
+        note: file.note ?? 'Client identification rules, in priority order. First match wins.',
+        revision: await store.clientRulesRevision(), exportedFrom: 'provenance-mcp admin', exportedAt: new Date().toISOString(),
+        clients: (await store.listClientRules()).map(e => e.rule),
+        infrastructure: file.infrastructure ?? table.current().table.t.infrastructure ?? [],
+      }, { 'content-disposition': 'attachment; filename="clients.json"' });
+    }
+    if (path === '/api/clients' && req.method === 'POST') return saveClientRule(req, res);
+    const clientItem = /^\/api\/clients\/(\d+)$/.exec(path);
+    if (clientItem && req.method === 'PUT') return saveClientRule(req, res, Number(clientItem[1]));
+    if (clientItem && req.method === 'DELETE') {
+      if (!(await store.deleteClientRule(Number(clientItem[1])))) throw new HttpError(404, 'No such client rule.');
+      return afterClientRules(res, 200, {});
+    }
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);

@@ -1,4 +1,4 @@
-import type { ClientFingerprint, Table } from './table.js';
+import { N, type ClientFingerprint, type Table } from './table.js';
 import { REASONING } from './collaboration.js';
 
 /**
@@ -15,7 +15,7 @@ export interface Frame {
   oauth?: { clientId?: string | null; redirectUri?: string | null } | null;
 }
 
-export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent' | 'reviewedName';
+export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent' | 'reviewedName' | 'systemName';
 
 export interface Identity {
   /** generative-systems slug the frame matched, before the Claude-family rule. */
@@ -62,6 +62,19 @@ function matchRule(rule: ClientFingerprint, f: { name: string; title: string; me
 const isAgentOnly = (r: ClientFingerprint) => !!r.userAgentEquals?.length
   && !r.nameEquals?.length && !r.namePattern && !r.titleEquals?.length && !r.metaKeys?.length && !r.redirectHosts?.length;
 
+/**
+ * A client name that is exactly a system's slug or label (after N), e.g. "opencode" or "OpenCode". Slugs are
+ * the client ids Concept Clusters uses, so a client that names itself by its slug needs no rule. Alternative
+ * labels don't count: they are written names, not client ids.
+ */
+export function systemByName(table: Table, name: string): string | undefined {
+  const key = N(name);
+  if (!key) return undefined;
+  for (const s of table.t.systems) if (N(s.slug) === key) return s.slug;
+  const hit = table.systems.get(key);
+  return hit?.match === 'label' ? hit.system.slug : undefined;
+}
+
 /** Muse's contributor client name carries model and reasoning: "muse-spark-1.3-contributor · high". */
 function museDetails(name: string) {
   const m = /^muse-(.+?)-contributor(?:\s*·\s*(.+))?$/i.exec(name);
@@ -82,15 +95,20 @@ export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<stri
   const clientName = name || title || userAgent || null;
   const declared = text(frame.clientInfo?.model) || null;
   const rules = table.t.clients ?? [];
-  // Table rules first, then names a reviewer mapped to a system ('altLabel' sightings), then user-agent-only
-  // rules, so a reviewed name outranks the generic Claude-User fallback.
+  // Table rules first, then names a reviewer mapped to a system ('altLabel' sightings), then a name that is
+  // a system's own slug or label (slugs are client ids), then user-agent-only rules, so all of these outrank
+  // the generic Claude-User fallback.
   const strong = rules.filter(r => !isAgentOnly(r));
   const weak = rules.filter(isAgentOnly);
-  const learned = name ? reviewed?.get(name.trim().replace(/\s+/g, ' ').toLowerCase()) : undefined;
-  const ordered: (ClientFingerprint | 'reviewed')[] = [...strong, ...(learned ? ['reviewed' as const] : []), ...weak];
+  const learned = name ? reviewed?.get(N(name)) : undefined;
+  const named = name ? systemByName(table, name) : undefined;
+  const ordered: (ClientFingerprint | 'reviewed' | 'named')[] =
+    [...strong, ...(learned ? ['reviewed' as const] : []), ...(named ? ['named' as const] : []), ...weak];
   for (const rule of ordered) {
-    if (rule === 'reviewed') {
-      return { matched: learned!, system: learned!, via: 'reviewedName', clientName, model: declared, modelSource: declared ? 'declared' : null, reasoning: null };
+    if (rule === 'reviewed' || rule === 'named') {
+      const slug = rule === 'reviewed' ? learned! : named!;
+      return { matched: slug, system: slug, via: rule === 'reviewed' ? 'reviewedName' : 'systemName', clientName,
+        model: declared, modelSource: declared ? 'declared' : null, reasoning: null };
     }
     const via = matchRule(rule, f);
     if (!via) continue;
