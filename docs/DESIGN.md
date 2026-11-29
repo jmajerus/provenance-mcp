@@ -537,9 +537,10 @@ It does not edit systems or providers; terminology-mcp's editor does.
 
 **Built 2026-11-28** as `/admin` on the service:
 
-- The model overlay is stored in the service's database. It was seeded once
-  from `data/overlay.json`, and the admin page owns it from then on (John,
-  2026-11-28).
+- The model overlay is stored in the service's database. It is seeded from
+  `data/overlay.json` on first start. A deployed seed whose revision is higher
+  than the database's replaces the catalog. Admin edits bump the database
+  revision, so they stay until a newer seed is deployed (John, 2026-11-28).
 - Edits take effect at once: the served table merges the stored overlay, and
   `sources.overlay` = `{revision, source: "service"}`.
 - *Export* writes `overlay.json` for committing back to the repo.
