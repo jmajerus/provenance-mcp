@@ -147,3 +147,28 @@ test('deleting an entry drops it from curated lists; export round-trips the cura
   assert.equal((await call('PUT', '/api/offers/claude', { mode: 'open', entries: [] })).status, 200);
   assert.deepEqual((await offers('claude')).offered, []);
 });
+
+test('a catalog backfill adds what is missing and does not replace saved edits', async () => {
+  const st = await Store.open(await pgliteDb());
+  try {
+    await st.seedOverlay([
+      { label: 'Kept note', model: 'openai/gpt-5.5', local: false, systems: ['chatgpt'], note: 'careful' },
+      { label: 'Unassigned', model: 'anthropic/claude-opus-5', local: false, systems: [], note: 'original' },
+    ], 2);
+    const result = await st.addMissingCatalog([
+      { label: 'Kept note', model: 'openai/gpt-5.5', local: false, systems: ['codex'], note: 'overwrite' },
+      { label: 'Unassigned', model: 'anthropic/claude-opus-5', local: false, systems: ['claude'], note: 'overwrite' },
+      { label: 'New model', model: 'xai/grok-4.7', local: false, systems: ['grok'], note: 'added' },
+    ]);
+    assert.deepEqual(result, { added: 1, systemsFilled: 1 });
+    const rows = await st.listOverlay();
+    const kept = rows.find(e => e.label === 'Kept note')!;
+    assert.equal(kept.note, 'careful');
+    assert.deepEqual(kept.systems, ['chatgpt']);
+    const open = rows.find(e => e.label === 'Unassigned')!;
+    assert.equal(open.note, 'original');
+    assert.deepEqual(open.systems, ['claude']);
+    assert.deepEqual(rows.find(e => e.label === 'New model')?.systems, ['grok']);
+    assert.equal(rows.length, 3);
+  } finally { await st.close(); }
+});

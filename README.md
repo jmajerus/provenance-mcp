@@ -19,7 +19,7 @@ applications don't stamp.
 |---|---|
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
-| `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded from data/overlay.json; a higher seed revision replaces it). Edits take effect at once in the served table. |
+| `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded from data/overlay.json on first start). Edits take effect at once in the served table. |
 | `GET /api/overlay/export` | The overlay as an overlay.json file, with curated lists and retirement records, for committing back to the repo. |
 | `POST /api/overlay/{id}/retire` | Retire the model across all pickers while retaining its credit aliases. Optional `effectiveOn` date and `note`. |
 | `DELETE /api/overlay/{id}/retire?version=…` | Undo retirement and restore picker assignments that are still configured. Send the retirement record's `version`, or its `recordedAt` for records created before versions were added. |
@@ -175,9 +175,9 @@ through the server's Access hostname.
   credit templates.
 
 The overlay and the client rules are seeded from data/overlay.json and
-data/clients.json on first start. A deployed overlay.json with a higher
-revision replaces the catalog; edits on the page bump the database revision
-and stay until then. Use *Export* to commit a copy back to the repo. Apps don't keep copies of the table; they query the
+data/clients.json on first start. After that the page owns them. A deploy
+does not replace saved models, notes, or system lists. Use *Export* to commit
+a copy back to the repo. Apps don't keep copies of the table; they query the
 service. Writes from a browser must come from the same origin.
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an

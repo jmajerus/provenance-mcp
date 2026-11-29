@@ -412,6 +412,39 @@ export class Store {
     });
   }
 
+  /**
+   * Add catalog entries that are not already stored, and fill systems only where a stored entry has none.
+   * Existing labels, notes, models, and non-empty system lists are left as the admin saved them.
+   */
+  async addMissingCatalog(entries: OverlayInput[]): Promise<{ added: number; systemsFilled: number }> {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const existing = (await tx.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(rowToOverlay);
+      const byLabel = new Map(existing.map(entry => [sightingKey(entry.label), entry]));
+      let position = existing.reduce((max, entry) => Math.max(max, entry.id), -1);
+      const at = new Date();
+      let added = 0;
+      let systemsFilled = 0;
+      for (const entry of entries) {
+        const key = sightingKey(entry.label);
+        const found = byLabel.get(key);
+        const systems = entry.systems ?? [];
+        if (!found) {
+          position += 1;
+          await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at, local_model)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [entry.label, key, entry.model ?? null, !!entry.local, JSON.stringify(systems), entry.note ?? null, position, at, entry.localModel ?? null]);
+          added += 1;
+        } else if (found.systems.length === 0 && systems.length > 0) {
+          await tx.query('UPDATE overlay SET systems = $1, updated_at = $2 WHERE id = $3', [JSON.stringify(systems), at, found.id]);
+          systemsFilled += 1;
+        }
+      }
+      if (added || systemsFilled) await bumpRevision(tx);
+      return { added, systemsFilled };
+    });
+  }
+
   async overlayRevision() { return (await this.getValue<number>('overlay.revision')) ?? 0; }
 
   async listOverlay(): Promise<OverlayEntry[]> {

@@ -27,18 +27,23 @@ async function main() {
   const imported = await importSqlite(store, sqlitePath);
   if (imported.imported) log('imported SQLite data', { path: sqlitePath, counts: imported.counts });
 
-  // The model overlay lives in the database. It is seeded from data/overlay.json on first start, and again
-  // when a deployed seed file has a higher revision than the database. Admin edits bump the database
-  // revision, so they are kept until a newer seed is deployed.
+  // The model overlay lives in the database. First start copies data/overlay.json. After that the admin
+  // page owns every saved field. One catalog backfill may add labels that are absent and fill systems
+  // only where a saved entry still has none. It never deletes a row or replaces a note or a system list.
   const seedPath = env.PROVENANCE_OVERLAY_SEED ?? fileURLToPath(new URL('../data/overlay.json', import.meta.url));
   const seed = JSON.parse(readFileSync(seedPath, 'utf8')) as { revision: number; entries: { label: string; model: string | null;
     local?: boolean; localModel?: string; systems?: string[]; note?: string }[]; curated?: Record<string, string[]>; retirements?: ModelRetirement[] };
-  const overlayRevision = await store.overlayRevision();
-  if (!(await store.overlaySeeded()) || seed.revision > overlayRevision) {
-    await store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, localModel: e.localModel,
-      systems: e.systems ?? [], note: e.note ?? null })),
-      seed.revision, seed.curated ?? {}, seed.retirements ?? []);
-    log('seeded overlay', { revision: seed.revision, previous: overlayRevision, entries: seed.entries.length });
+  const overlaySeed = seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, localModel: e.localModel,
+    systems: e.systems ?? [], note: e.note ?? null }));
+  const catalogBackfill = '2026-11-29-originator-models';
+  if (!(await store.overlaySeeded())) {
+    await store.seedOverlay(overlaySeed, seed.revision, seed.curated ?? {}, seed.retirements ?? []);
+    await store.setValue('overlay.catalogBackfill', catalogBackfill);
+    log('seeded overlay', { revision: seed.revision, entries: overlaySeed.length });
+  } else if ((await store.getValue<string>('overlay.catalogBackfill')) !== catalogBackfill) {
+    const added = await store.addMissingCatalog(overlaySeed);
+    await store.setValue('overlay.catalogBackfill', catalogBackfill);
+    log('added missing overlay catalog', added);
   }
 
   // Client identification rules likewise: seeded once from data/clients.json, then owned by the admin page.
