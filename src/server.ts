@@ -11,6 +11,7 @@ import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
 import type { Follower } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
+import { FAVICON } from './favicon.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
@@ -501,6 +502,12 @@ export function createApp(options: AppOptions) {
     const path = url.pathname;
     if (path === '/api/health' && req.method === 'GET') {
       return send(res, 200, { ok: true, matchTable: table.current().sources });
+    }
+    // The tab icon is public: a browser may fetch it without the Access cookie, and it reveals nothing.
+    if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400',
+        'x-content-type-options': 'nosniff' });
+      return void res.end(req.method === 'HEAD' ? undefined : FAVICON);
     }
     const auth = await authorizeRequest(req, path, access, keys);
     if (auth.via === 'public') throw new HttpError(403, 'Sign in through Cloudflare Access.');

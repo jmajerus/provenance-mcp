@@ -9,6 +9,7 @@ export const ADMIN_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>provenance-mcp admin</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6b6b70; --line: #d9d9de; --bg: #fff; --soft: #f5f5f7;
     --accent: #2457c5; --warn: #a15c00; --bad: #b3261e; --ok: #1e7b34; }

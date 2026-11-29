@@ -39,6 +39,14 @@ test('the admin page is served with a strict content security policy', async () 
   assert.match(await res.text(), /provenance-mcp admin/);
 });
 
+test('the admin page links a tab icon that is served as SVG', async () => {
+  assert.match(await (await fetch(`${base}/admin`)).text(), /<link rel="icon" type="image\/svg\+xml" href="\/favicon.svg">/);
+  const res = await fetch(`${base}/favicon.svg`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type') ?? '', /image\/svg\+xml/);
+  assert.match(await res.text(), /^<svg [^>]*viewBox="0 0 64 64"/);
+});
+
 test('the seeded overlay is listed and served in the table', async () => {
   const r = await (await call('GET', '/api/overlay')).json() as { revision: number; entries: { label: string }[] };
   assert.equal(r.revision, seed.revision);
