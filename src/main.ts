@@ -7,6 +7,7 @@ import { Store } from './store.js';
 import { pgDb } from './db.js';
 import { Follower } from './follow.js';
 import { importSqlite } from './import-sqlite.js';
+import type { ClientFingerprint } from './rules/table.js';
 
 const env = process.env;
 const port = Number(env.PORT ?? 8010);
@@ -35,6 +36,14 @@ async function main() {
       seed.revision);
   }
 
+  // Client identification rules likewise: seeded once from data/clients.json, then owned by the admin page.
+  const clientsFilePath = env.PROVENANCE_CLIENTS_SEED ?? fileURLToPath(new URL('../data/clients.json', import.meta.url));
+  if (!(await store.clientRulesSeeded())) {
+    const seed = JSON.parse(readFileSync(clientsFilePath, 'utf8')) as { clients: ClientFingerprint[] };
+    await store.seedClientRules(seed.clients);
+    log('seeded client rules', { count: seed.clients.length });
+  }
+
   const baseTablePath = env.PROVENANCE_MATCH_TABLE ?? fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
   const terminologyUrl = env.TERMINOLOGY_URL ?? 'http://terminology-mcp.localdomain:8000';
   // The served table is a local cache: the committed table with live systems and the database's overlay.
@@ -42,7 +51,7 @@ async function main() {
   const follower = new Follower({ store, baseUrl: terminologyUrl, baseTablePath, runtimeTablePath });
   await follower.rebuildTable();
 
-  const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower });
+  const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower, clientsFilePath });
   await follower.start(env.PROVENANCE_FOLLOW !== 'off');
   server.listen(port, host, () => log('provenance-mcp listening', { host, port }));
 

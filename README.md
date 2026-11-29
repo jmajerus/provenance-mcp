@@ -18,9 +18,11 @@ applications don't stamp.
 | Route | Purpose |
 |---|---|
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
-| `GET /admin` | The admin page: model overlay editor, sightings review, stamps, probes, follow status, credit templates (read-only). |
+| `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded once from data/overlay.json). Edits take effect at once in the served table. |
 | `GET /api/overlay/export` | The overlay as an overlay.json file, for committing back to the repo. |
+| `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
+| `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
@@ -34,7 +36,7 @@ applications don't stamp.
 | `POST /api/identify` | Identify the client from a frame without stamping (no audit row). |
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
-| `GET /api/probes` | Recent probe records. |
+| `GET /api/probes` | Recent probe records, each with a `suggestion`: the paired initialize check-ins, how the client identifies today, and a draft rule. |
 | `GET /api/follow` | How far the service has followed `generative-systems`: cursor, last tick, errors, holds. |
 | `POST /api/follow/tick` | Follow now instead of waiting for the 5-minute tick. |
 | `POST /api/follow/resolve` | Accept the scheme's current state after a held change (a system slug change, a scheme deletion). |
@@ -51,15 +53,45 @@ one, such as Claude Code, Cursor or Codex.
    not through the Authoring portal, which hides the client.
 2. Ask it to call `probe_mcp_client` with a short label, e.g.
    `{"label": "cursor"}`.
-3. Read the record at `GET /api/probes`. Also check `GET /api/sightings`,
-   because the connection's `initialize` is recorded there.
+3. Open the admin page's **Probes** tab. Each probe is shown with the
+   `initialize` check-in from the same user agent in the hour before it,
+   which carries the client's name (most clients send it only there), and with how the service
+   identifies the client today.
+4. If it's unidentified or wrong, **Make rule** opens the Clients tab with a
+   drafted rule: the check-in's name, the probe's vendor meta keys, and the
+   OAuth redirect host unless it's a loopback address. The system is guessed
+   from the label when the label is a system's slug or label. Check it, place
+   it, save. It takes effect at once, and sightings are reclassified.
 
 A probe records the user agent, the request metadata keys (never their
 values), any per-request clientInfo, and the Cloudflare Access token's shape.
 From the token, only its claim names and client fields are kept, such as
 `oauth.client_redirect_uri` (`https://claude.ai/api/mcp/auth_callback` for
-Claude web). The user's subject and email are never kept. New findings go
-into [data/clients.json](data/clients.json).
+Claude web). The user's subject and email are never kept.
+
+A client whose `initialize` name is exactly a system's slug or label, such as
+OpenCode's `opencode`, is identified without a rule. Slugs are client ids, so
+name a new system by the client's id where you can.
+
+## Client rules
+
+Rules are tried in order and the first match wins. A rule names a system
+(and optionally `creditAs`, for the Claude-family rule) and matches on any of:
+exact client names, a name pattern, titles, meta keys, user agents or OAuth
+redirect hosts. Name patterns that could backtrack catastrophically (a
+repeated group containing a repeat or an alternation, or a backreference) are
+refused. Identification order is: rules with anything but a user agent,
+then reviewed names (`altLabel` sightings), then a system's own slug or label,
+then user-agent-only rules.
+
+The rules were seeded once from [data/clients.json](data/clients.json) on
+first start; the admin page owns them from then on. Use *Export clients.json*
+to commit a copy back. Infrastructure rules (gateways such as the Cloudflare
+portal) stay in data/clients.json and change with a deploy.
+
+An editor extension often reports the editor's name, not its own. Put a rule
+for a specific extension above the editor's generic rule, as the note on
+Copilot's "Visual Studio Code" rule says.
 
 ## Sightings review
 
@@ -67,7 +99,7 @@ Every client name seen gets a status:
 
 | Status | Set by | Meaning |
 |---|---|---|
-| `known` | automatically | The match table's client rules recognise the name (`system` says which) |
+| `known` | automatically | A client rule recognises the name, or the name is a system's slug or label (`system` says which) |
 | `infrastructure` | automatically | A gateway, such as the Cloudflare MCP portal (`mcp-client`, user agent `Cloudflare-MCP-Portal`), never a client |
 | `unreviewed` | automatically | Not recognised yet |
 | `newSystem` | reviewer | Propose it to `generative-systems` |
@@ -105,14 +137,17 @@ through the server's Access hostname.
   id; search by id or name. A model models.dev doesn't list yet is a flagged
   local exception. Changes take effect at once.
 - **Sightings** reviews client names and proposes new systems.
-- **Stamps** and **Probes** show the audit rows and the calibration records.
+- **Probes** shows calibration records paired with their check-ins, and
+  drafts rules from them.
+- **Clients** edits and orders the client identification rules.
+- **Stamps** shows the audit rows.
 - **Status** shows how far the service has followed `generative-systems`,
   with "follow now" and "accept held change", plus the systems and the
   credit templates.
 
-The overlay is seeded once from data/overlay.json on first start. After
-that, the service owns it: edit it on the page, and use *Export* to commit a
-copy back to the repo. Apps don't keep copies of the table; they query the
+The overlay and the client rules are seeded once, from data/overlay.json and
+data/clients.json, on first start. After that, the service owns them: edit
+them on the page, and use *Export* to commit a copy back to the repo. Apps don't keep copies of the table; they query the
 service. Writes from a browser must come from the same origin.
 
 LAN peers are admitted directly. Requests that come through Cloudflare need an

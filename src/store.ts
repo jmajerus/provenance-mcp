@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import type { ClientFingerprint } from './rules/table.js';
 
 /**
  * Sightings and probes. Privacy rule (handoff from terminology-mcp): store only what a client says about
@@ -89,6 +90,9 @@ export interface OverlayEntry {
 }
 export type OverlayInput = Omit<OverlayEntry, 'id' | 'updatedAt'>;
 
+/** One client identification rule, as stored. Order is priority: the first rule that matches wins. */
+export interface ClientRuleEntry { id: number; position: number; rule: ClientFingerprint; updatedAt: string }
+
 /** Audit record of one stamp call. Describes the client and the outcome, never the user or the document. */
 export interface StampRecord {
   capturedAt: string;
@@ -137,12 +141,22 @@ const MIGRATIONS: string[] = [
      local boolean NOT NULL DEFAULT false, systems jsonb NOT NULL DEFAULT '[]', note text,
      position integer NOT NULL, updated_at timestamptz NOT NULL);
    CREATE TABLE kv (key text PRIMARY KEY, value jsonb NOT NULL);`,
+  `CREATE TABLE client_rules (id serial PRIMARY KEY, position integer NOT NULL, rule jsonb NOT NULL, updated_at timestamptz NOT NULL);`,
+  `CREATE TABLE check_ins (id bigserial PRIMARY KEY, captured_at timestamptz NOT NULL, key text NOT NULL, name text NOT NULL,
+     title text, version text, user_agent text);
+   CREATE INDEX check_ins_agent ON check_ins (user_agent, captured_at);`,
 ];
+
+/** Check-in events kept for pairing probes; older ones are pruned. */
+const CHECK_IN_KEEP = 2000;
+
+/** One initialize, as the client described itself. Kept so a probe can be paired with the check-in it followed. */
+export interface CheckInRecord { capturedAt: string; key: string; name: string; title: string | null; version: string | null; userAgent: string | null }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? null : new Date(String(v)).toISOString());
 
 /**
- * The service's storage on Postgres: sightings, stamps, probes, the model overlay, and small state (kv).
+ * The service's storage on Postgres: sightings, stamps, probes, the model overlay, client rules, and small state (kv).
  * Privacy rule: store only what a client says about itself, never a user, Access subject, session or IP.
  */
 export class Store {
@@ -225,6 +239,26 @@ export class Store {
     return row ? rowToSighting(row) : null;
   }
 
+  async recordCheckIn(report: ClientSelfReport, now = new Date()) {
+    const name = clip(report.name);
+    if (!name) return;
+    await this.db.query('INSERT INTO check_ins (captured_at, key, name, title, version, user_agent) VALUES ($1, $2, $3, $4, $5, $6)',
+      [now, sightingKey(name), name, clip(report.title), clip(report.version), clip(report.userAgent)]);
+    await this.db.query('DELETE FROM check_ins WHERE id <= (SELECT MAX(id) FROM check_ins) - $1', [CHECK_IN_KEEP]);
+  }
+
+  /**
+   * Check-ins from exactly this user agent within `beforeMs` before `at` (and a minute after, for clock skew),
+   * nearest first.
+   */
+  async checkInsNear(userAgent: string, at: Date, beforeMs = 60 * 60 * 1000, limit = 3): Promise<CheckInRecord[]> {
+    const r = await this.db.query(`SELECT * FROM check_ins WHERE user_agent = $1 AND captured_at BETWEEN $2 AND $3
+      ORDER BY ABS(EXTRACT(EPOCH FROM (captured_at - $4::timestamptz))), id DESC LIMIT $5`,
+      [userAgent, new Date(at.getTime() - beforeMs), new Date(at.getTime() + 60_000), at, limit]);
+    return r.rows.map(row => ({ capturedAt: iso(row.captured_at)!, key: row.key as string, name: row.name as string,
+      title: (row.title as string | null) ?? null, version: (row.version as string | null) ?? null, userAgent: (row.user_agent as string | null) ?? null }));
+  }
+
   async recordProbe(record: ProbeRecord) {
     await this.db.query('INSERT INTO probes (captured_at, record) VALUES ($1, $2)', [record.capturedAt, JSON.stringify(record)]);
   }
@@ -240,8 +274,78 @@ export class Store {
     return r.rows.map(x => x.record);
   }
 
-  async listProbes(limit = 100): Promise<ProbeRecord[]> {
-    return (await this.db.query<{ record: ProbeRecord }>('SELECT record FROM probes ORDER BY id DESC LIMIT $1', [limit])).rows.map(x => x.record);
+  async listProbes(limit = 100): Promise<(ProbeRecord & { id: number })[]> {
+    return (await this.db.query<{ id: number; record: ProbeRecord }>('SELECT id, record FROM probes ORDER BY id DESC LIMIT $1', [limit]))
+      .rows.map(x => ({ ...x.record, id: Number(x.id) }));
+  }
+
+  async getProbe(id: number): Promise<(ProbeRecord & { id: number }) | null> {
+    const row = (await this.db.query<{ record: ProbeRecord }>('SELECT record FROM probes WHERE id = $1', [id])).rows[0];
+    return row ? { ...row.record, id } : null;
+  }
+
+  /** Client rules are seeded once from the repo's data/clients.json; afterwards the admin page owns them. */
+  async clientRulesSeeded() { return (await this.getValue<boolean>('clients.seeded')) === true; }
+
+  async seedClientRules(rules: ClientFingerprint[]) {
+    const at = new Date();
+    await this.db.transaction(async tx => {
+      await tx.query('DELETE FROM client_rules');
+      for (const [i, rule] of rules.entries()) {
+        await tx.query('INSERT INTO client_rules (position, rule, updated_at) VALUES ($1, $2, $3)', [i, JSON.stringify(rule), at]);
+      }
+      await setValueIn(tx, 'clients.revision', 1);
+      await setValueIn(tx, 'clients.seeded', true);
+    });
+  }
+
+  async clientRulesRevision() { return (await this.getValue<number>('clients.revision')) ?? 0; }
+
+  async listClientRules(): Promise<ClientRuleEntry[]> {
+    return (await this.db.query('SELECT * FROM client_rules ORDER BY position, id')).rows.map((r, i) => ({
+      id: r.id as number, position: i, rule: r.rule as ClientFingerprint, updatedAt: iso(r.updated_at)!,
+    }));
+  }
+
+  async getClientRule(id: number) { return (await this.listClientRules()).find(e => e.id === id) ?? null; }
+
+  /**
+   * Insert a rule at `position` (default: the end), or replace one by id, moving it when `position` is given.
+   * Positions are renumbered 0..n-1 and the revision bumped.
+   */
+  async saveClientRule(rule: ClientFingerprint, opts: { id?: number; position?: number } = {}): Promise<ClientRuleEntry> {
+    const rowId = await this.db.transaction(async tx => {
+      // Concurrent saves would each renumber from their own read of the order: take the revision row first.
+      await lockRevision(tx, 'clients.revision');
+      const order = (await tx.query<{ id: number }>('SELECT id FROM client_rules ORDER BY position, id')).rows.map(r => r.id);
+      let rid: number;
+      let at: number;
+      if (opts.id === undefined) {
+        rid = (await tx.query<{ id: number }>('INSERT INTO client_rules (position, rule, updated_at) VALUES ($1, $2, $3) RETURNING id',
+          [order.length, JSON.stringify(rule), new Date()])).rows[0].id;
+        at = opts.position ?? order.length;
+      } else {
+        rid = opts.id;
+        await tx.query('UPDATE client_rules SET rule = $1, updated_at = $2 WHERE id = $3', [JSON.stringify(rule), new Date(), rid]);
+        const was = order.indexOf(rid);
+        if (was >= 0) order.splice(was, 1);
+        at = opts.position ?? (was >= 0 ? was : order.length);
+      }
+      order.splice(Math.max(0, Math.min(at, order.length)), 0, rid);
+      for (const [i, id] of order.entries()) await tx.query('UPDATE client_rules SET position = $1 WHERE id = $2', [i, id]);
+      await bumpRevision(tx, 'clients.revision');
+      return rid;
+    });
+    return (await this.getClientRule(rowId))!;
+  }
+
+  async deleteClientRule(id: number) {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'clients.revision');
+      const r = await tx.query('DELETE FROM client_rules WHERE id = $1', [id]);
+      if (r.rowCount) await bumpRevision(tx, 'clients.revision');
+      return r.rowCount > 0;
+    });
   }
 
   /** The overlay is seeded once from the repo's data/overlay.json; afterwards the admin page owns it. */
@@ -316,9 +420,15 @@ async function setValueIn(db: Db, key: string, value: unknown) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
 }
 
-async function bumpRevision(db: Db) {
-  const current = (await db.query<{ value: number }>('SELECT value FROM kv WHERE key = $1 FOR UPDATE', ['overlay.revision'])).rows[0]?.value ?? 0;
-  await setValueIn(db, 'overlay.revision', Number(current) + 1);
+/** Lock a revision row for the rest of the transaction, creating it when missing. */
+async function lockRevision(db: Db, key: string) {
+  await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, '0']);
+  await db.query('SELECT value FROM kv WHERE key = $1 FOR UPDATE', [key]);
+}
+
+async function bumpRevision(db: Db, key = 'overlay.revision') {
+  const current = (await db.query<{ value: number }>('SELECT value FROM kv WHERE key = $1 FOR UPDATE', [key])).rows[0]?.value ?? 0;
+  await setValueIn(db, key, Number(current) + 1);
 }
 
 function rowToSighting(row: Record<string, unknown>): Sighting {

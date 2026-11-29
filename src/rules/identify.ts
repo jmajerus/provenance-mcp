@@ -1,4 +1,4 @@
-import type { ClientFingerprint, Table } from './table.js';
+import { N, type ClientFingerprint, type Table } from './table.js';
 import { REASONING } from './collaboration.js';
 
 /**
@@ -15,7 +15,7 @@ export interface Frame {
   oauth?: { clientId?: string | null; redirectUri?: string | null } | null;
 }
 
-export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent' | 'reviewedName';
+export type IdentifiedVia = 'redirectUri' | 'clientInfo' | 'metaKeys' | 'userAgent' | 'reviewedName' | 'systemName';
 
 export interface Identity {
   /** generative-systems slug the frame matched, before the Claude-family rule. */
@@ -49,18 +49,30 @@ function redirectHost(uri: unknown) {
   try { return new URL(text(uri)).hostname.toLowerCase(); } catch { return ''; }
 }
 
-function matchRule(rule: ClientFingerprint, f: { name: string; title: string; metaKeys: string[]; userAgent: string; host: string }): IdentifiedVia | null {
+/** Match a rule's non-user-agent matchers, or (with `userAgentOnly`) only its user agents. */
+function matchRule(rule: ClientFingerprint, f: { name: string; title: string; metaKeys: string[]; userAgent: string; host: string },
+  userAgentOnly = false): IdentifiedVia | null {
+  if (userAgentOnly) return f.userAgent && rule.userAgentEquals?.includes(f.userAgent) ? 'userAgent' : null;
   if (rule.redirectHosts?.some(h => h.toLowerCase() === f.host)) return 'redirectUri';
   if (f.name && rule.nameEquals?.includes(f.name)) return 'clientInfo';
   if (f.name && rule.namePattern && new RegExp(rule.namePattern, 'i').test(f.name)) return 'clientInfo';
   if (f.title && rule.titleEquals?.includes(f.title)) return 'clientInfo';
   if (rule.metaKeys?.some(k => f.metaKeys.includes(k))) return 'metaKeys';
-  if (f.userAgent && rule.userAgentEquals?.includes(f.userAgent)) return 'userAgent';
   return null;
 }
 
-const isAgentOnly = (r: ClientFingerprint) => !!r.userAgentEquals?.length
-  && !r.nameEquals?.length && !r.namePattern && !r.titleEquals?.length && !r.metaKeys?.length && !r.redirectHosts?.length;
+/**
+ * A client name that is exactly a system's slug or label (after N), e.g. "opencode" or "OpenCode". Slugs are
+ * the client ids Concept Clusters uses, so a client that names itself by its slug needs no rule. Alternative
+ * labels don't count: they are written names, not client ids.
+ */
+export function systemByName(table: Table, name: string): string | undefined {
+  const key = N(name);
+  if (!key) return undefined;
+  for (const s of table.t.systems) if (N(s.slug) === key) return s.slug;
+  const hit = table.systems.get(key);
+  return hit?.match === 'label' ? hit.system.slug : undefined;
+}
 
 /** Muse's contributor client name carries model and reasoning: "muse-spark-1.3-contributor · high". */
 function museDetails(name: string) {
@@ -82,17 +94,25 @@ export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<stri
   const clientName = name || title || userAgent || null;
   const declared = text(frame.clientInfo?.model) || null;
   const rules = table.t.clients ?? [];
-  // Table rules first, then names a reviewer mapped to a system ('altLabel' sightings), then user-agent-only
-  // rules, so a reviewed name outranks the generic Claude-User fallback.
-  const strong = rules.filter(r => !isAgentOnly(r));
-  const weak = rules.filter(isAgentOnly);
-  const learned = name ? reviewed?.get(name.trim().replace(/\s+/g, ' ').toLowerCase()) : undefined;
-  const ordered: (ClientFingerprint | 'reviewed')[] = [...strong, ...(learned ? ['reviewed' as const] : []), ...weak];
-  for (const rule of ordered) {
-    if (rule === 'reviewed') {
-      return { matched: learned!, system: learned!, via: 'reviewedName', clientName, model: declared, modelSource: declared ? 'declared' : null, reasoning: null };
+  // Rules' redirect hosts, names, titles and meta keys first, then names a reviewer mapped to a system
+  // ('altLabel' sightings), then a name that is a system's own slug or label (slugs are client ids), then
+  // rules' user agents, so a user agent never outranks the name, whichever rule it sits in (e.g. the generic
+  // Claude-User fallback).
+  const learned = name ? reviewed?.get(N(name)) : undefined;
+  const named = name ? systemByName(table, name) : undefined;
+  const ordered: ([ClientFingerprint, boolean] | 'reviewed' | 'named')[] = [
+    ...rules.map(r => [r, false] as [ClientFingerprint, boolean]),
+    ...(learned ? ['reviewed' as const] : []), ...(named ? ['named' as const] : []),
+    ...rules.filter(r => r.userAgentEquals?.length).map(r => [r, true] as [ClientFingerprint, boolean]),
+  ];
+  for (const entry of ordered) {
+    if (entry === 'reviewed' || entry === 'named') {
+      const slug = entry === 'reviewed' ? learned! : named!;
+      return { matched: slug, system: slug, via: entry === 'reviewed' ? 'reviewedName' : 'systemName', clientName,
+        model: declared, modelSource: declared ? 'declared' : null, reasoning: null };
     }
-    const via = matchRule(rule, f);
+    const [rule, userAgentOnly] = entry;
+    const via = matchRule(rule, f, userAgentOnly);
     if (!via) continue;
     let model: string | null = null; let reasoning: string | null = null; let modelSource: Identity['modelSource'] = null;
     if (rule.system === 'codex') {

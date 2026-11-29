@@ -4,7 +4,7 @@ import type { Sighting, SightingReview } from '../store.js';
 
 /**
  * Automatic review of a sighting. A reviewer's decision is never overwritten. Classification only uses
- * what the sighting is about, the client's own name: a user agent alone (e.g. Claude-User) or metadata
+ * what the sighting is about, the client's own name (a rule on it, or a system's slug or label): a user agent alone (e.g. Claude-User) or metadata
  * keys don't make an unknown name known. Infrastructure is recognised by user agent.
  */
 export function classifySighting(table: Table, s: Sighting): SightingReview | null {
@@ -16,7 +16,7 @@ export function classifySighting(table: Table, s: Sighting): SightingReview | nu
   }
   for (const name of s.names) {
     const id = identify(table, { clientInfo: { name, title: s.titles[0] ?? null } });
-    if (id.matched && id.via === 'clientInfo') return { status: 'known', system: id.matched, note: null, automatic: true };
+    if (id.matched && (id.via === 'clientInfo' || id.via === 'systemName')) return { status: 'known', system: id.matched, note: null, automatic: true };
   }
   return { status: 'unreviewed', system: null, note: null, automatic: true };
 }
