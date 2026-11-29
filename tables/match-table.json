@@ -9,6 +9,9 @@
   "modelsDev": {
    "snapshot": "2026-11-27"
   },
+  "makerCensus": {
+   "asOf": "2026-11-27"
+  },
   "overlay": {
    "revision": 2
   }
@@ -608,6 +611,40 @@
   {
    "id": "deepseek",
    "label": "DeepSeek"
+  }
+ ],
+ "crosswalk": [
+  {
+   "provider": "anthropic",
+   "maker": "anthropic"
+  },
+  {
+   "provider": "openai",
+   "maker": "openai"
+  },
+  {
+   "provider": "google",
+   "maker": "google"
+  },
+  {
+   "provider": "xai",
+   "maker": "xai"
+  },
+  {
+   "provider": "meta",
+   "maker": "meta"
+  },
+  {
+   "provider": "z-ai",
+   "maker": "zai"
+  },
+  {
+   "provider": "moonshotai",
+   "maker": "moonshotai"
+  },
+  {
+   "provider": "deepseek",
+   "maker": "deepseek"
   }
  ],
  "models": [

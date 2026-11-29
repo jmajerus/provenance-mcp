@@ -58,9 +58,9 @@ export function resolve(table: Table, contributor: Contributor): Resolution {
   const written = (typeof e.model === 'string' && e.model.trim()) ? e.model : tail;
   const model = resolveModel(table, written, system?.label ?? null, e.unlisted === true, warnings);
   // A provider-bound system officially runs only its provider's models: warn (never reject) on another
-  // maker's model. Checked only when the provider is itself a models.dev maker and the model's maker is known.
-  if (system?.sets?.includes('provider-bound') && system.provider && table.makers.has(system.provider)
-      && model.maker && model.maker !== system.provider) warnings.push('modelMakerMismatch');
+  // maker's model. The provider joins a maker through the crosswalk. An unmapped provider is not judged.
+  const boundMaker = system?.sets?.includes('provider-bound') ? table.makerForProvider(system.provider) : null;
+  if (boundMaker && model.maker && model.maker !== boundMaker) warnings.push('modelMakerMismatch');
   return {
     kind,
     system: system
@@ -75,6 +75,7 @@ export function resolve(table: Table, contributor: Contributor): Resolution {
 function modelOut(table: Table, row: TableModel | null, match: ModelMatch, written: string | null,
   local = false, label: string | null = null): Resolution['model'] {
   if (!row) return { id: null, name: null, maker: null, makerLabel: null, pickerLabel: label, local, written, match };
+  // status (deprecated or null) is not read: a retired model keeps its maker.
   const maker = table.makers.has(row.provider) ? row.provider : null;
   return { id: row.id, name: row.name, maker, makerLabel: maker ? table.makers.get(maker) ?? null : null,
     pickerLabel: table.pickerLabelFor(row.id), local: false, written, match, ...(row.retirement ? { retirement: row.retirement } : {}) };

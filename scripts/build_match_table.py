@@ -9,6 +9,7 @@
 Sources:
 - generative-systems from terminology-mcp /api/state (file or URL);
 - a models.dev api.json download (https://models.dev/api.json);
+- data/makers.json, the originator census and crosswalk for this snapshot;
 - data/overlay.json, data/credit.json and data/clients.json from this repo.
 
 Standard library only. This is an interim builder: it moves into the shared
@@ -21,8 +22,37 @@ import sys
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MAKERS = ["anthropic", "openai", "google", "xai", "meta", "zai", "moonshotai", "deepseek"]
 DEFAULT_STATE_URL = "http://terminology-mcp.localdomain:8000/api/state?scheme=generative-systems"
+
+
+def makers_from(doc, snapshot_date):
+    as_of = doc.get("asOf")
+    if as_of != snapshot_date:
+        raise SystemExit(f"data/makers.json is the census for {as_of}; review it for snapshot {snapshot_date} and set asOf to that date")
+    makers = doc.get("makers")
+    crosswalk = doc.get("crosswalk")
+    if not isinstance(makers, list) or not makers or any(not isinstance(m, str) for m in makers):
+        raise SystemExit("data/makers.json: makers must list the originators in this snapshot")
+    if len(makers) != len(set(makers)):
+        raise SystemExit("data/makers.json: duplicate maker id")
+    if not isinstance(crosswalk, list):
+        raise SystemExit("data/makers.json: crosswalk must be a list")
+    seen_providers, seen_makers = set(), set()
+    rows = []
+    for row in crosswalk:
+        if not isinstance(row, dict):
+            raise SystemExit(f"data/makers.json: crosswalk row {row!r} must be an object with provider and maker")
+        provider, maker = row.get("provider"), row.get("maker")
+        if not isinstance(provider, str) or not isinstance(maker, str):
+            raise SystemExit(f"data/makers.json: crosswalk row {row} needs provider and maker strings")
+        if maker not in makers:
+            raise SystemExit(f"data/makers.json: crosswalk maker {maker!r} is not a maker")
+        if provider in seen_providers or maker in seen_makers:
+            raise SystemExit(f"data/makers.json: crosswalk repeats {provider!r} or {maker!r}")
+        seen_providers.add(provider)
+        seen_makers.add(maker)
+        rows.append({"provider": provider, "maker": maker})
+    return makers, rows
 
 
 def load_json(path):
@@ -37,7 +67,7 @@ def load_state(args):
         return json.load(resp)
 
 
-def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
+def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients=None):
     terms = [t for t in state["terms"] if t.get("scheme") == "generative-systems"]
     if not terms:
         raise SystemExit("no generative-systems terms in state")
@@ -63,7 +93,8 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
                         "sets": sorted(sets_by_term.get(t["id"], []))})
     systems.sort(key=lambda s: s["slug"])
 
-    missing = [m for m in MAKERS if m not in models_dev]
+    maker_ids, crosswalk = makers_from(makers_doc, snapshot_date)
+    missing = [m for m in maker_ids if m not in models_dev]
     if missing:
         raise SystemExit(f"makers missing from models.dev: {missing}")
     models = []
@@ -72,7 +103,7 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         for mid in sorted(prov.get("models", {})):
             row = prov["models"][mid]
             entry = {"id": f"{pid}/{mid}", "provider": pid, "name": row.get("name") or mid}
-            if pid in MAKERS:
+            if pid in maker_ids:
                 entry.update({"family": row.get("family"), "released": row.get("release_date"),
                               "status": row.get("status")})
             models.append(entry)
@@ -141,11 +172,13 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         "sources": {
             "generativeSystems": {"version": state["version"], "log": state["log"]},
             "modelsDev": {"snapshot": snapshot_date},
+            "makerCensus": {"asOf": snapshot_date},
             "overlay": {"revision": overlay["revision"]},
         },
         "providers": providers,
         "systems": systems,
-        "makers": [{"id": m, "label": models_dev[m]["name"]} for m in MAKERS],
+        "makers": [{"id": m, "label": models_dev[m]["name"]} for m in maker_ids],
+        "crosswalk": crosswalk,
         "models": models,
         "overlay": out_overlay,
         "modelAliases": model_aliases,
@@ -178,13 +211,14 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "tables" / "match-table.json"))
     args = ap.parse_args()
     table = build(load_state(args), load_json(args.models_dev), load_json(ROOT / "data" / "overlay.json"),
-                  load_json(ROOT / "data" / "credit.json"), args.snapshot_date,
+                  load_json(ROOT / "data" / "makers.json"), load_json(ROOT / "data" / "credit.json"), args.snapshot_date,
                   load_json(ROOT / "data" / "clients.json"))
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     s = table["sources"]
     print(f"wrote {out}: {len(table['systems'])} systems, {len(table['providers'])} providers, "
+          f"{len(table['makers'])} makers, {len(table['crosswalk'])} crosswalk rows, "
           f"{len(table['models'])} models, {len(table['overlay'])} overlay entries; "
           f"generative-systems v{s['generativeSystems']['version']}, models.dev {s['modelsDev']['snapshot']}, "
           f"overlay r{s['overlay']['revision']}", file=sys.stderr)

@@ -29,12 +29,22 @@ export interface ClientFingerprint {
   redirectHosts?: string[];
   note?: string;
 }
+export interface MakerCrosswalk { provider: string; maker: string }
 export interface MatchTable {
   schema: 1 | 2;
   sources: Record<string, unknown>;
   providers: { slug: string; label: string; altLabels?: string[]; status: string }[];
   systems: TableSystem[];
+  /**
+   * Originators in this models.dev snapshot (`sources.makerCensus`). Not a registry: the next snapshot
+   * may omit a company. A provider absent here is not an originator in this table.
+   */
   makers: { id: string; label: string }[];
+  /**
+   * generative-systems provider slug → models.dev maker id for this same snapshot, including pairs whose
+   * strings match. A provider with no row is unmapped. See data/makers.json.
+   */
+  crosswalk?: MakerCrosswalk[];
   models: TableModel[];
   overlay: TableOverlay[];
   /** Complete alias catalog for credit resolution. Legacy tables carry their aliases in overlay. */
@@ -52,6 +62,8 @@ export const N = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toL
 /** Indexed view of a match table. */
 export class Table {
   readonly makers: Map<string, string>;
+  /** generative-systems provider slug → models.dev maker id. Absent providers are unmapped. */
+  readonly makerByProvider: Map<string, string>;
   readonly providerKeys = new Set<string>();
   readonly providerLabels = new Map<string, string>();
   readonly systems = new Map<string, { system: TableSystem; match: 'label' | 'altLabel' }>();
@@ -64,6 +76,16 @@ export class Table {
   constructor(readonly t: MatchTable) {
     if (t.schema !== 1 && t.schema !== 2) throw new Error(`match table schema ${String(t.schema)} is not supported`);
     this.makers = new Map(t.makers.map(m => [m.id, m.label]));
+    this.makerByProvider = new Map();
+    const seenMakers = new Set<string>();
+    for (const row of t.crosswalk ?? []) {
+      if (!this.makers.has(row.maker)) throw new Error(`crosswalk ${row.provider} → ${row.maker}: unknown maker`);
+      if (this.makerByProvider.has(row.provider) || seenMakers.has(row.maker)) {
+        throw new Error(`crosswalk repeats ${row.provider} or ${row.maker}`);
+      }
+      this.makerByProvider.set(row.provider, row.maker);
+      seenMakers.add(row.maker);
+    }
     for (const p of t.providers) {
       this.providerKeys.add(N(p.label)); this.providerKeys.add(N(p.slug));
       for (const alt of p.altLabels ?? []) this.providerKeys.add(N(alt));
@@ -86,6 +108,12 @@ export class Table {
       }
     }
     for (const o of t.modelAliases ?? t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
+  }
+
+  /** The models.dev maker id for a generative-systems provider, or null when the provider is unmapped. */
+  makerForProvider(provider: string | null | undefined): string | null {
+    if (!provider) return null;
+    return this.makerByProvider.get(provider) ?? null;
   }
 
   static load(path: string) { return new Table(JSON.parse(readFileSync(path, 'utf8')) as MatchTable); }

@@ -3,15 +3,29 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { Table } from '../src/rules/table.js';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
 import { identify } from '../src/rules/identify.js';
 import { stamp } from '../src/rules/stamp.js';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
+import { Follower, readClientsFile } from '../src/follow.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
-const table = Table.load(tablePath);
+const clientsFile = fileURLToPath(new URL('../data/clients.json', import.meta.url));
+const overlayFile = fileURLToPath(new URL('../data/overlay.json', import.meta.url));
+const clientSeed = JSON.parse(readFileSync(clientsFile, 'utf8')) as { clients: ClientFingerprint[] };
+const overlaySeed = JSON.parse(readFileSync(overlayFile, 'utf8')) as { entries: { label: string; model: string | null; local?: boolean; systems?: string[] }[] };
+const fileRules = readClientsFile(clientsFile);
+const table = new Table({
+  ...(JSON.parse(readFileSync(tablePath, 'utf8')) as MatchTable),
+  clients: fileRules.clients,
+  infrastructure: fileRules.infrastructure,
+  overlay: overlaySeed.entries.map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}), ...(e.systems?.length ? { systems: e.systems } : {}) })),
+});
 const CLAUDE_AI = 'https://claude.ai/api/mcp/auth_callback';
 
 test('Access-attested claude.ai redirect outranks clientInfo claude-code', () => {
@@ -118,7 +132,11 @@ test('label form stores models the way Concept Clusters does', () => {
 let store: Store; let server: Server; let base: string;
 before(async () => {
   store = await Store.open(await pgliteDb());
-  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath });
+  await store.seedClientRules(clientSeed.clients);
+  const runtimeTablePath = join(mkdtempSync(join(tmpdir(), 'stamp-')), 'runtime.json');
+  const follower = new Follower({ store, baseUrl: 'http://127.0.0.1:1', baseTablePath: tablePath, runtimeTablePath });
+  await follower.start(false);
+  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower, clientsFilePath: clientsFile });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

@@ -1,13 +1,26 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { ClientFingerprint, MatchTable, ModelAlias, TableModel } from './rules/table.js';
 import { modelKey, type Store } from './store.js';
 import { servedSystems } from './offers.js';
 
 /**
  * Follows generative-systems on terminology-mcp as subscriber `provenance-mcp` (terminology-mcp
- * docs/following-changes.md, "A subscriber's loop"), and keeps a runtime match table: the committed table
- * (models, credit templates) with systems and providers from the live scheme, and the database's overlay and client rules.
+ * docs/following-changes.md, "A subscriber's loop"), and keeps a runtime match table: the committed base
+ * (models, the originator census and crosswalk for that snapshot, credit) with systems and providers from the
+ * live scheme, and the database's overlay and client rules.
  */
+export const DEFAULT_CLIENTS_FILE = fileURLToPath(new URL('../data/clients.json', import.meta.url));
+
+/** Client rules and infrastructure as served: notes stay in the database and the file, not in the table. */
+export function readClientsFile(path: string): { clients: ClientFingerprint[]; infrastructure: NonNullable<MatchTable['infrastructure']> } {
+  const file = JSON.parse(readFileSync(path, 'utf8')) as {
+    clients?: ClientFingerprint[];
+    infrastructure?: (NonNullable<MatchTable['infrastructure']>[number] & { note?: string })[];
+  };
+  const strip = <T extends { note?: string }>({ note: _note, ...rest }: T) => rest;
+  return { clients: (file.clients ?? []).map(strip), infrastructure: (file.infrastructure ?? []).map(strip) };
+}
 export const SCHEME = 'generative-systems';
 export const SUBSCRIBER = 'provenance-mcp';
 
@@ -44,7 +57,7 @@ export function systemsFromSnapshot(terms: StateTerm[], sets: StateSet[] = []) {
   return { providers, systems };
 }
 
-/** The served table carries rules without their notes, as scripts/build_match_table.py writes them. */
+/** The served table carries rules without their notes. The database keeps the notes. */
 const stripNote = ({ note: _note, ...rule }: ClientFingerprint) => rule;
 
 /** Changes provenance-mcp won't apply on its own: a published system slug is frozen, and the scheme must exist. */

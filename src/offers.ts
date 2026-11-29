@@ -23,15 +23,15 @@ export function servedSystems(entry: OfferEntry, curated: Curated, slugs: readon
 }
 
 /**
- * A starting list for curating a system: the entries whose model its provider makes, local exceptions whose
- * label starts with the system's or the maker's name (e.g. "Claude Sonnet 4" for Claude).
- * Null when the system's provider isn't a models.dev maker (no basis for a suggestion).
+ * A starting list for curating a system: the entries whose model its provider's maker makes, and local
+ * exceptions whose label starts with the system's or that maker's name (e.g. "Claude Sonnet 4" for Claude).
+ * Null when the provider has no crosswalk entry.
  */
 export function suggestOffers(table: Table, slug: string, entries: readonly OfferEntry[]): number[] | null {
   const system = table.systemsBySlug.get(slug);
-  const provider = system?.provider;
-  if (!system || !provider || !table.makers.has(provider)) return null;
-  const prefixes = [system.label, table.makers.get(provider)!].map(x => N(x) + ' ');
-  return entries.filter(e => (e.model !== null && table.modelsById.get(e.model.toLowerCase())?.provider === provider)
+  const maker = table.makerForProvider(system?.provider);
+  if (!system || !maker) return null;
+  const prefixes = [system.label, table.makers.get(maker)!].map(x => N(x) + ' ');
+  return entries.filter(e => (e.model !== null && table.modelsById.get(e.model.toLowerCase())?.provider === maker)
     || (e.model === null && prefixes.some(p => N(e.label).startsWith(p)))).map(e => e.id);
 }

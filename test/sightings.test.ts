@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,13 +10,21 @@ import Database from 'better-sqlite3';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store, type Sighting } from '../src/store.js';
+import { Follower } from '../src/follow.js';
+import type { ClientFingerprint } from '../src/rules/table.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
+const clientsFile = fileURLToPath(new URL('../data/clients.json', import.meta.url));
 let store: Store; let server: Server; let base: string;
 
 before(async () => {
   store = await Store.open(await pgliteDb());
-  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath });
+  const seed = JSON.parse(readFileSync(clientsFile, 'utf8')) as { clients: ClientFingerprint[] };
+  await store.seedClientRules(seed.clients);
+  const runtimeTablePath = join(mkdtempSync(join(tmpdir(), 'sightings-')), 'runtime.json');
+  const follower = new Follower({ store, baseUrl: 'http://127.0.0.1:1', baseTablePath: tablePath, runtimeTablePath });
+  await follower.start(false);
+  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower, clientsFilePath: clientsFile });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

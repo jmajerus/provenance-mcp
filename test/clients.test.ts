@@ -11,7 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
-import { Follower } from '../src/follow.js';
+import { Follower, readClientsFile } from '../src/follow.js';
 import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
 import { identify, systemByName } from '../src/rules/identify.js';
 import { unsafePattern } from '../src/client-rules.js';
@@ -19,7 +19,9 @@ import { unsafePattern } from '../src/client-rules.js';
 const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
 const clientsFile = fileURLToPath(new URL('../data/clients.json', import.meta.url));
 const seed = JSON.parse(readFileSync(clientsFile, 'utf8')) as { clients: ClientFingerprint[] };
-const table = new Table(JSON.parse(readFileSync(baseTablePath, 'utf8')) as MatchTable);
+const baseTable = JSON.parse(readFileSync(baseTablePath, 'utf8')) as MatchTable;
+const fileRules = readClientsFile(clientsFile);
+const table = new Table({ ...baseTable, clients: fileRules.clients, infrastructure: fileRules.infrastructure });
 let store: Store; let server: Server; let base: string; let runtimeTablePath: string;
 
 before(async () => {
