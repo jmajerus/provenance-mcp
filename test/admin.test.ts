@@ -73,7 +73,7 @@ test('an added entry takes effect at once', async () => {
   const credit = await (await call('POST', '/api/credit', { provenance: { collaboration: 'ai', contributors: [{ name: 'Codex', model: 'Opus Five Five' }] } })).json() as
     { creditLine: string; contributors: { model: { id: string; match: string } }[] };
   assert.deepEqual([credit.contributors[0].model.id, credit.contributors[0].model.match], ['anthropic/claude-opus-5-5', 'overlayLabel']);
-  assert.equal(credit.creditLine, 'Drafted with Codex (Opus Five Five)');
+  assert.equal(credit.creditLine, 'Drafted with Codex (Claude Opus 5.5)');
   assert.equal((await call('PUT', `/api/overlay/${entry.id}`, { label: 'Opus 5.5 (picker)', model: 'anthropic/claude-opus-5-5' })).status, 200);
   assert.equal((await call('DELETE', `/api/overlay/${entry.id}`)).status, 200);
   assert.equal((await call('DELETE', `/api/overlay/${entry.id}`)).status, 404);

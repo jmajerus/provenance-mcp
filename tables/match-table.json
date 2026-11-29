@@ -13,7 +13,7 @@
    "asOf": "2026-11-27"
   },
   "overlay": {
-   "revision": 2
+   "revision": 3
   }
  },
  "providers": [
@@ -51493,6 +51493,251 @@
    ]
   },
   {
+   "label": "Claude Opus 5",
+   "model": "anthropic/claude-opus-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Sonnet 5",
+   "model": "anthropic/claude-sonnet-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Sonnet 4.6",
+   "model": "anthropic/claude-sonnet-4-6",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Opus 4.8",
+   "model": "anthropic/claude-opus-4-8",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Opus 4.7",
+   "model": "anthropic/claude-opus-4-7",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Opus 4.6",
+   "model": "anthropic/claude-opus-4-6",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Opus 4.5",
+   "model": "anthropic/claude-opus-4-5-20251101",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Sonnet 4.5",
+   "model": "anthropic/claude-sonnet-4-5-20250929",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Sonnet 4",
+   "model": null,
+   "local": true,
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Haiku 4.5",
+   "model": "anthropic/claude-haiku-4-5-20251001",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Fable 5",
+   "model": "anthropic/claude-fable-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "GPT-5.6 Sol",
+   "model": "openai/gpt-5.6-sol",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.6 Terra",
+   "model": "openai/gpt-5.6-terra",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.6 Luna",
+   "model": "openai/gpt-5.6-luna",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.5",
+   "model": "openai/gpt-5.5",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.4",
+   "model": "openai/gpt-5.4",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.4 Mini",
+   "model": "openai/gpt-5.4-mini",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.4 Nano",
+   "model": "openai/gpt-5.4-nano",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.2",
+   "model": "openai/gpt-5.2",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.1",
+   "model": "openai/gpt-5.1",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5 Mini",
+   "model": "openai/gpt-5-mini",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "Gemini 3.7 Flash",
+   "model": "google/gemini-3.7-flash",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.6 Flash",
+   "model": "google/gemini-3.6-flash",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.5 Flash",
+   "model": "google/gemini-3.5-flash",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.1 Pro",
+   "model": null,
+   "local": true,
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3 Flash",
+   "model": null,
+   "local": true,
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 2.5 Flash",
+   "model": "google/gemini-2.5-flash",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Grok 4.6",
+   "model": "xai/grok-4.6",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "Grok 4.5",
+   "model": "xai/grok-4.5",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
    "label": "Cursor Grok 4.6",
    "model": "xai/grok-4.6",
    "systems": [
@@ -51514,24 +51759,104 @@
    ]
   },
   {
-   "label": "Spark 2.0",
+   "label": "Kimi K3",
+   "model": "moonshotai/kimi-k3",
+   "systems": [
+    "kimi"
+   ]
+  },
+  {
+   "label": "Kimi K2.7 Code",
+   "model": "moonshotai/kimi-k2.7-code",
+   "systems": [
+    "kimi"
+   ]
+  },
+  {
+   "label": "DeepSeek V4.1 Flash",
    "model": null,
    "local": true,
    "systems": [
+    "deepseek-harness"
+   ]
+  },
+  {
+   "label": "GLM 4.7",
+   "model": "zai/glm-4.7",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 4.7 Flash",
+   "model": "zai/glm-4.7-flash",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5 Turbo",
+   "model": "zai/glm-5-turbo",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5.2",
+   "model": "zai/glm-5.2",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5.2 Highspeed",
+   "model": null,
+   "local": true,
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5.3",
+   "model": "zai/glm-5.3",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5.3 Highspeed",
+   "model": null,
+   "local": true,
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM 5.3 Flash",
+   "model": "zai/glm-5.3-flash",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "Spark 2.0",
+   "model": null,
+   "local": true,
+   "localModel": "muse-spark-2.0",
+   "systems": [
     "muse",
     "muse-code"
-   ],
-   "localModel": "muse-spark-2.0"
+   ]
   },
   {
    "label": "Muse Spark 2.0",
    "model": null,
    "local": true,
+   "localModel": "muse-spark-2.0",
    "systems": [
     "muse",
     "muse-code"
-   ],
-   "localModel": "muse-spark-2.0"
+   ]
   },
   {
    "label": "Spark 1.3",
@@ -51539,6 +51864,519 @@
    "systems": [
     "muse",
     "muse-code"
+   ]
+  },
+  {
+   "label": "Claude Fable 5.1",
+   "model": "anthropic/claude-fable-5-1",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Fable 5.2",
+   "model": "anthropic/claude-fable-5-2",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Haiku 5.5",
+   "model": "anthropic/claude-haiku-5-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Opus 5.5",
+   "model": "anthropic/claude-opus-5-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "Claude Sonnet 5.5",
+   "model": "anthropic/claude-sonnet-5-5",
+   "systems": [
+    "claude",
+    "claude-code"
+   ]
+  },
+  {
+   "label": "DeepSeek V4.1 Flash 1017",
+   "model": "deepseek/deepseek-flash",
+   "systems": [
+    "deepseek-harness"
+   ]
+  },
+  {
+   "label": "DeepSeek V4 Pro",
+   "model": "deepseek/deepseek-v4-pro",
+   "systems": [
+    "deepseek-harness"
+   ]
+  },
+  {
+   "label": "Deep Research Max Preview (Apr-21-2026)",
+   "model": "google/deep-research-max-preview-04-2026",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Deep Research Preview (Apr-21-2026)",
+   "model": "google/deep-research-preview-04-2026",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 2.5 Flash-Lite",
+   "model": "google/gemini-2.5-flash-lite",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3 Flash Preview",
+   "model": "google/gemini-3-flash-preview",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.1 Flash Live Preview",
+   "model": "google/gemini-3.1-flash-live-preview",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.1 Pro Preview",
+   "model": "google/gemini-3.1-pro-preview",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.1 Pro Preview Custom Tools",
+   "model": "google/gemini-3.1-pro-preview-customtools",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.5 Flash Lite",
+   "model": "google/gemini-3.5-flash-lite",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.5 Live Translate Preview",
+   "model": "google/gemini-3.5-live-translate-preview",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 3.8 Flash",
+   "model": "google/gemini-3.8-flash",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 4 Argon",
+   "model": "google/gemini-4-argon",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 4 Carbon",
+   "model": "google/gemini-4-carbon",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 4 Hydrogen",
+   "model": "google/gemini-4-hydrogen",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemini 4 Neon",
+   "model": "google/gemini-4-neon",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemma 4 26B A4B IT",
+   "model": "google/gemma-4-26b-a4b-it",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Gemma 4 31B IT",
+   "model": "google/gemma-4-31b-it",
+   "systems": [
+    "antigravity",
+    "antigravity-cli",
+    "gemini",
+    "gemini-cli"
+   ]
+  },
+  {
+   "label": "Muse Ember",
+   "model": "meta/muse-ember-1.0",
+   "systems": [
+    "muse",
+    "muse-code"
+   ]
+  },
+  {
+   "label": "Muse Spark 1.1",
+   "model": "meta/muse-spark-1.1",
+   "systems": [
+    "muse",
+    "muse-code"
+   ]
+  },
+  {
+   "label": "Muse Spark 1.2",
+   "model": "meta/muse-spark-1.2",
+   "systems": [
+    "muse",
+    "muse-code"
+   ]
+  },
+  {
+   "label": "Muse Wonder",
+   "model": "meta/muse-wonder-1.0",
+   "systems": [
+    "muse",
+    "muse-code"
+   ]
+  },
+  {
+   "label": "Kimi K3.1 Pro",
+   "model": "moonshotai/kimi-k3.1-pro",
+   "systems": [
+    "kimi"
+   ]
+  },
+  {
+   "label": "Kimi K3.1 Pro Highspeed",
+   "model": "moonshotai/kimi-k3.1-pro-highspeed",
+   "systems": [
+    "kimi"
+   ]
+  },
+  {
+   "label": "GPT-5.2 Pro",
+   "model": "openai/gpt-5.2-pro",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.4 Pro",
+   "model": "openai/gpt-5.4-pro",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.5 Pro",
+   "model": "openai/gpt-5.5-pro",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-5.6",
+   "model": "openai/gpt-5.6",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6 Astra",
+   "model": "openai/gpt-6-astra",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6 Astra Healthcare",
+   "model": "openai/gpt-6-astra-healthcare",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6 Luna",
+   "model": "openai/gpt-6-luna",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6 Sol",
+   "model": "openai/gpt-6-sol",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.1 Sol",
+   "model": "openai/gpt-6.1-sol",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.1 Sol Healthcare",
+   "model": "openai/gpt-6.1-sol-healthcare",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.1 Terra",
+   "model": "openai/gpt-6.1-terra",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.2 Astra",
+   "model": "openai/gpt-6.2-astra",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.2 Astra Healthcare",
+   "model": "openai/gpt-6.2-astra-healthcare",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.2 Sol",
+   "model": "openai/gpt-6.2-sol",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "GPT-6.2 Sol Healthcare",
+   "model": "openai/gpt-6.2-sol-healthcare",
+   "systems": [
+    "chatgpt",
+    "codex"
+   ]
+  },
+  {
+   "label": "Grok 4.20 (Non-Reasoning)",
+   "model": "xai/grok-4.20-0309-non-reasoning",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "Grok 4.20 (Reasoning)",
+   "model": "xai/grok-4.20-0309-reasoning",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "Grok 4.20 Multi-Agent",
+   "model": "xai/grok-4.20-multi-agent-0309",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "Grok 4.3",
+   "model": "xai/grok-4.3",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "Grok 4.7",
+   "model": "xai/grok-4.7",
+   "systems": [
+    "grok"
+   ]
+  },
+  {
+   "label": "GLM-4-32B-0414-128K",
+   "model": "zai/glm-4-32b-0414-128k",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.5",
+   "model": "zai/glm-4.5",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.5-Air",
+   "model": "zai/glm-4.5-air",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.5-Flash",
+   "model": "zai/glm-4.5-flash",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.5V",
+   "model": "zai/glm-4.5v",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.6",
+   "model": "zai/glm-4.6",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.6V",
+   "model": "zai/glm-4.6v",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.6V-Flash",
+   "model": "zai/glm-4.6v-flash",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-4.7-FlashX",
+   "model": "zai/glm-4.7-flashx",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-5",
+   "model": "zai/glm-5",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-5.1",
+   "model": "zai/glm-5.1",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-5.3-FlashX",
+   "model": "zai/glm-5.3-flashx",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-5.3-FlashX-Legal",
+   "model": "zai/glm-5.3-flashx-legal",
+   "systems": [
+    "zcode"
+   ]
+  },
+  {
+   "label": "GLM-5V-Turbo",
+   "model": "zai/glm-5v-turbo",
+   "systems": [
+    "zcode"
    ]
   }
  ],
@@ -51660,6 +52498,14 @@
    "model": "google/gemini-2.5-flash"
   },
   {
+   "label": "Grok 4.6",
+   "model": "xai/grok-4.6"
+  },
+  {
+   "label": "Grok 4.5",
+   "model": "xai/grok-4.5"
+  },
+  {
    "label": "Cursor Grok 4.6",
    "model": "xai/grok-4.6"
   },
@@ -51733,6 +52579,258 @@
   {
    "label": "Spark 1.3",
    "model": "meta/muse-spark-1.3"
+  },
+  {
+   "label": "Claude Fable 5.1",
+   "model": "anthropic/claude-fable-5-1"
+  },
+  {
+   "label": "Claude Fable 5.2",
+   "model": "anthropic/claude-fable-5-2"
+  },
+  {
+   "label": "Claude Haiku 5.5",
+   "model": "anthropic/claude-haiku-5-5"
+  },
+  {
+   "label": "Claude Opus 5.5",
+   "model": "anthropic/claude-opus-5-5"
+  },
+  {
+   "label": "Claude Sonnet 5.5",
+   "model": "anthropic/claude-sonnet-5-5"
+  },
+  {
+   "label": "DeepSeek V4.1 Flash 1017",
+   "model": "deepseek/deepseek-flash"
+  },
+  {
+   "label": "DeepSeek V4 Pro",
+   "model": "deepseek/deepseek-v4-pro"
+  },
+  {
+   "label": "Deep Research Max Preview (Apr-21-2026)",
+   "model": "google/deep-research-max-preview-04-2026"
+  },
+  {
+   "label": "Deep Research Preview (Apr-21-2026)",
+   "model": "google/deep-research-preview-04-2026"
+  },
+  {
+   "label": "Gemini 2.5 Flash-Lite",
+   "model": "google/gemini-2.5-flash-lite"
+  },
+  {
+   "label": "Gemini 3 Flash Preview",
+   "model": "google/gemini-3-flash-preview"
+  },
+  {
+   "label": "Gemini 3.1 Flash Live Preview",
+   "model": "google/gemini-3.1-flash-live-preview"
+  },
+  {
+   "label": "Gemini 3.1 Pro Preview",
+   "model": "google/gemini-3.1-pro-preview"
+  },
+  {
+   "label": "Gemini 3.1 Pro Preview Custom Tools",
+   "model": "google/gemini-3.1-pro-preview-customtools"
+  },
+  {
+   "label": "Gemini 3.5 Flash Lite",
+   "model": "google/gemini-3.5-flash-lite"
+  },
+  {
+   "label": "Gemini 3.5 Live Translate Preview",
+   "model": "google/gemini-3.5-live-translate-preview"
+  },
+  {
+   "label": "Gemini 3.8 Flash",
+   "model": "google/gemini-3.8-flash"
+  },
+  {
+   "label": "Gemini 4 Argon",
+   "model": "google/gemini-4-argon"
+  },
+  {
+   "label": "Gemini 4 Carbon",
+   "model": "google/gemini-4-carbon"
+  },
+  {
+   "label": "Gemini 4 Hydrogen",
+   "model": "google/gemini-4-hydrogen"
+  },
+  {
+   "label": "Gemini 4 Neon",
+   "model": "google/gemini-4-neon"
+  },
+  {
+   "label": "Gemma 4 26B A4B IT",
+   "model": "google/gemma-4-26b-a4b-it"
+  },
+  {
+   "label": "Gemma 4 31B IT",
+   "model": "google/gemma-4-31b-it"
+  },
+  {
+   "label": "Muse Ember",
+   "model": "meta/muse-ember-1.0"
+  },
+  {
+   "label": "Muse Spark 1.1",
+   "model": "meta/muse-spark-1.1"
+  },
+  {
+   "label": "Muse Spark 1.2",
+   "model": "meta/muse-spark-1.2"
+  },
+  {
+   "label": "Muse Wonder",
+   "model": "meta/muse-wonder-1.0"
+  },
+  {
+   "label": "Kimi K3.1 Pro",
+   "model": "moonshotai/kimi-k3.1-pro"
+  },
+  {
+   "label": "Kimi K3.1 Pro Highspeed",
+   "model": "moonshotai/kimi-k3.1-pro-highspeed"
+  },
+  {
+   "label": "GPT-5.2 Pro",
+   "model": "openai/gpt-5.2-pro"
+  },
+  {
+   "label": "GPT-5.4 Pro",
+   "model": "openai/gpt-5.4-pro"
+  },
+  {
+   "label": "GPT-5.5 Pro",
+   "model": "openai/gpt-5.5-pro"
+  },
+  {
+   "label": "GPT-5.6",
+   "model": "openai/gpt-5.6"
+  },
+  {
+   "label": "GPT-6 Astra",
+   "model": "openai/gpt-6-astra"
+  },
+  {
+   "label": "GPT-6 Astra Healthcare",
+   "model": "openai/gpt-6-astra-healthcare"
+  },
+  {
+   "label": "GPT-6 Luna",
+   "model": "openai/gpt-6-luna"
+  },
+  {
+   "label": "GPT-6 Sol",
+   "model": "openai/gpt-6-sol"
+  },
+  {
+   "label": "GPT-6.1 Sol",
+   "model": "openai/gpt-6.1-sol"
+  },
+  {
+   "label": "GPT-6.1 Sol Healthcare",
+   "model": "openai/gpt-6.1-sol-healthcare"
+  },
+  {
+   "label": "GPT-6.1 Terra",
+   "model": "openai/gpt-6.1-terra"
+  },
+  {
+   "label": "GPT-6.2 Astra",
+   "model": "openai/gpt-6.2-astra"
+  },
+  {
+   "label": "GPT-6.2 Astra Healthcare",
+   "model": "openai/gpt-6.2-astra-healthcare"
+  },
+  {
+   "label": "GPT-6.2 Sol",
+   "model": "openai/gpt-6.2-sol"
+  },
+  {
+   "label": "GPT-6.2 Sol Healthcare",
+   "model": "openai/gpt-6.2-sol-healthcare"
+  },
+  {
+   "label": "Grok 4.20 (Non-Reasoning)",
+   "model": "xai/grok-4.20-0309-non-reasoning"
+  },
+  {
+   "label": "Grok 4.20 (Reasoning)",
+   "model": "xai/grok-4.20-0309-reasoning"
+  },
+  {
+   "label": "Grok 4.20 Multi-Agent",
+   "model": "xai/grok-4.20-multi-agent-0309"
+  },
+  {
+   "label": "Grok 4.3",
+   "model": "xai/grok-4.3"
+  },
+  {
+   "label": "Grok 4.7",
+   "model": "xai/grok-4.7"
+  },
+  {
+   "label": "GLM-4-32B-0414-128K",
+   "model": "zai/glm-4-32b-0414-128k"
+  },
+  {
+   "label": "GLM-4.5",
+   "model": "zai/glm-4.5"
+  },
+  {
+   "label": "GLM-4.5-Air",
+   "model": "zai/glm-4.5-air"
+  },
+  {
+   "label": "GLM-4.5-Flash",
+   "model": "zai/glm-4.5-flash"
+  },
+  {
+   "label": "GLM-4.5V",
+   "model": "zai/glm-4.5v"
+  },
+  {
+   "label": "GLM-4.6",
+   "model": "zai/glm-4.6"
+  },
+  {
+   "label": "GLM-4.6V",
+   "model": "zai/glm-4.6v"
+  },
+  {
+   "label": "GLM-4.6V-Flash",
+   "model": "zai/glm-4.6v-flash"
+  },
+  {
+   "label": "GLM-4.7-FlashX",
+   "model": "zai/glm-4.7-flashx"
+  },
+  {
+   "label": "GLM-5",
+   "model": "zai/glm-5"
+  },
+  {
+   "label": "GLM-5.1",
+   "model": "zai/glm-5.1"
+  },
+  {
+   "label": "GLM-5.3-FlashX",
+   "model": "zai/glm-5.3-flashx"
+  },
+  {
+   "label": "GLM-5.3-FlashX-Legal",
+   "model": "zai/glm-5.3-flashx-legal"
+  },
+  {
+   "label": "GLM-5V-Turbo",
+   "model": "zai/glm-5v-turbo"
   }
  ],
  "credit": {

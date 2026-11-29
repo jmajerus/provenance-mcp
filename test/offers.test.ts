@@ -70,7 +70,7 @@ test('the seed lists only recorded offers and keeps every credit alias', async (
   const pickerEntries = served();
   assert.equal(pickerEntries.size, seed.entries.filter(e => e.systems?.length).length);
   assert.deepEqual(pickerEntries.get('Composer 2.5'), ['cursor']);
-  assert.equal(pickerEntries.has('Claude Opus 5'), false);
+  assert.deepEqual(pickerEntries.get('Claude Opus 5'), ['claude', 'claude-code']);
   const runtime = JSON.parse(readFileSync(runtimeTablePath, 'utf8')) as MatchTable;
   assert.equal(runtime.modelAliases?.length, seed.entries.length);
   assert.ok(runtime.modelAliases?.some(e => e.label === 'Claude Opus 5'));
@@ -86,8 +86,8 @@ test('the seed lists only recorded offers and keeps every credit alias', async (
   assert.equal((await call('GET', '/api/match-table?schema=3')).status, 400);
   const info = await offers('claude');
   assert.equal(info.mode, 'open');
-  assert.deepEqual(info.offered, []);
-  assert.ok(info.suggested?.includes((await ids()).get('Claude Opus 5')!), 'suggested models are only drafts');
+  assert.ok(info.offered.includes((await ids()).get('Claude Opus 5')!));
+  assert.ok(info.suggested?.includes((await ids()).get('Claude Opus 5')!));
 });
 
 test('an administrator can explicitly record native and cross-vendor offers', async () => {
@@ -95,10 +95,10 @@ test('an administrator can explicitly record native and cross-vendor offers', as
   const done = await call('PUT', '/api/offers/claude', { mode: 'curated', entries: [id.get('Claude Opus 5'), id.get('Gemini 3.5 Flash')] });
   assert.equal(done.status, 200);
   assert.equal((await offers('claude')).mode, 'curated');
-  assert.deepEqual(served().get('Claude Opus 5'), ['claude']);
-  assert.deepEqual(served().get('Gemini 3.5 Flash'), ['claude']);
+  assert.deepEqual(served().get('Claude Opus 5'), ['claude', 'claude-code']);
+  assert.deepEqual(served().get('Gemini 3.5 Flash'), ['antigravity', 'antigravity-cli', 'claude', 'gemini', 'gemini-cli']);
   assert.equal((await offers('chatgpt')).offered.includes(id.get('Claude Opus 5')!), false);
-  assert.equal((await offers('gemini')).offered.includes(id.get('Gemini 3.5 Flash')!), false);
+  assert.ok((await offers('gemini')).offered.includes(id.get('Gemini 3.5 Flash')!));
 });
 
 test('removing a last offer preserves its alias for previously written credits', async () => {
