@@ -180,10 +180,10 @@ test('the next tick retries a failed publication before advancing progress', asy
   assert.equal((await follower.status()).lastError, null);
 });
 
-test('a replacement system gets no implicit offers and the alias remains available for credits', async () => {
-  const { follower, store, table } = await setup();
+test('a replacement system gets no implicit offers and the alias can be exported for credits', async () => {
+  const { follower, store, table, runtimeTablePath } = await setup();
   const entry = { label: 'Replacement model', model: null, local: true, systems: ['cursor'], note: 'Keep this note' };
-  await store.seedOverlay([entry], 1);
+  await store.seedOverlay([entry], 1, { cursor: [entry.label] });
   const [saved] = await store.listOverlay();
   await follower.tick();
   assert.deepEqual(table().overlay[0].systems, ['cursor']);
@@ -199,6 +199,15 @@ test('a replacement system gets no implicit offers and the alias remains availab
   assert.deepEqual(table().systems.map((s: { slug: string }) => s.slug), ['next']);
   assert.deepEqual(table().overlay, []);
   assert.deepEqual(table().modelAliases, [{ label: entry.label, model: null, local: true }]);
+  const app = createApp({ store, follower, matchTablePath: runtimeTablePath, access: { lanHosts: [] } });
+  await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(app.address() as AddressInfo).port}/api/overlay/export`);
+    assert.equal(res.status, 200);
+    const exported = await res.json();
+    assert.deepEqual(exported.entries, [{ label: entry.label, model: null, local: true, note: entry.note }]);
+    assert.equal(exported.curated, undefined);
+  } finally { await new Promise<void>(resolve => app.close(() => resolve())); }
   await store.saveOverlay({ ...entry, systems: ['next'] }, saved.id);
   await follower.rebuildTable();
   assert.deepEqual(table().overlay[0].systems, ['next']);

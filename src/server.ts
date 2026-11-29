@@ -72,7 +72,8 @@ const header = (req: IncomingMessage, name: string) => {
 /** Match table, re-read when the file changes so a rebuilt table is served without a restart. */
 class MatchTable {
   private fileVersion = '';
-  private text = '';
+  private legacyText = '';
+  private pickerText = '';
   private sources: unknown = null;
   private table: Table | null = null;
   constructor(private path: string) {}
@@ -82,9 +83,19 @@ class MatchTable {
     if (fileVersion !== this.fileVersion) {
       const text = readFileSync(this.path, 'utf8');
       const table = new Table(JSON.parse(text) as MatchTableData);
-      this.text = text; this.sources = table.t.sources ?? null; this.table = table; this.fileVersion = fileVersion;
+      const { modelAliases, ...rest } = table.t;
+      const scopes = new Map(rest.overlay.map(entry => [entry.label, entry.systems]));
+      this.legacyText = rest.schema === 1 && !modelAliases ? text : JSON.stringify({ ...rest, schema: 1,
+        overlay: (modelAliases ?? rest.overlay).map(alias => {
+          const systems = scopes.get(alias.label);
+          return systems?.length ? { ...alias, systems } : alias;
+        }) });
+      this.pickerText = rest.schema === 2 ? text : JSON.stringify({ ...rest, schema: 2,
+        modelAliases: modelAliases ?? rest.overlay.map(({ systems: _systems, ...alias }) => alias),
+        overlay: rest.overlay.filter(e => e.systems?.length && !e.retirement) });
+      this.sources = table.t.sources ?? null; this.table = table; this.fileVersion = fileVersion;
     }
-    return { text: this.text, sources: this.sources, table: this.table! };
+    return { legacyText: this.legacyText, pickerText: this.pickerText, sources: this.sources, table: this.table! };
   }
 }
 
@@ -462,8 +473,13 @@ export function createApp(options: AppOptions) {
     const { name: _name, model: _model, unlisted: _unlisted, kind: _kind, ...details } =
       previous && typeof previous === 'object' ? previous : {};
     const contributor = { name: resolved.system.label!, model: modelLabel };
-    contributors[index] = modelForm === 'id' ? { ...details, ...contributor }
-      : Object.keys(details).length ? { ...details, name: bylineName(t, contributor) } : bylineName(t, contributor);
+    const nameOnly = bylineName(t, contributor);
+    const roundTrip = modelForm === 'label' ? resolve(t, nameOnly) : null;
+    const sameModel = roundTrip?.model.retirement && (modelId ? roundTrip.model.id === modelId
+      : roundTrip.model.local && (resolved.model.localModel ? roundTrip.model.localModel === resolved.model.localModel
+        : normalise(roundTrip.model.pickerLabel) === normalise(resolved.model.pickerLabel)));
+    contributors[index] = sameModel && roundTrip?.system.slug === resolved.system.slug
+      ? (Object.keys(details).length ? { ...details, name: nameOnly } : nameOnly) : { ...details, ...contributor };
     const candidate = { ...before, contributors };
     if (validate(t, candidate).includes('contributorInvalid')) throw new HttpError(422, 'The provenance contains an invalid contributor.');
     const provenance = reconcile(t, candidate, mixedDefault as Collaboration);
@@ -492,12 +508,17 @@ export function createApp(options: AppOptions) {
     const model = clipText(body?.model, 200);
     if (local && model) throw new HttpError(400, 'A local exception has no models.dev id.');
     if (!local && !model) throw new HttpError(400, 'model (a models.dev provider/id) is required unless local is set.');
+    const localModel = body?.localModel;
+    if (localModel !== undefined && localModel !== null
+      && (!local || typeof localModel !== 'string' || localModel.length > 100 || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(localModel))) {
+      throw new HttpError(400, 'localModel must be a lowercase hyphen- or dot-separated ID for a local model.');
+    }
     const row = model ? t.modelsById.get(model.toLowerCase()) : null;
     if (model && !row) throw new HttpError(400, `${model} is not in the models.dev snapshot. Use provider/id, or mark it local.`);
     const systems = Array.isArray(body?.systems) ? [...new Set(body.systems.filter((x): x is string => typeof x === 'string'))] : [];
     const unknown = systems.filter(x => !t.systemsBySlug.has(x));
     if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
-    const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
+    const input: OverlayInput = { label, model: row ? row.id : null, local, localModel, systems, note: clipText(body?.note, 500) };
     let entry;
     try { entry = await store.saveOverlay(input, id, calendarDate(body?.removedOn, 'removedOn')); } catch (error) {
       if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
@@ -655,27 +676,32 @@ export function createApp(options: AppOptions) {
     if (offers && req.method === 'GET') return send(res, 200, await offersFor(offers[1]));
     if (offers && req.method === 'PUT') return setOffers(offers[1], req, res);
     if (path === '/api/overlay/export' && req.method === 'GET') {
-      const retirements = await store.listRetirements({ includeUndone: true });
+      const active = table.current().table.systemsBySlug;
+      const [entries, curated, retirements] = await Promise.all([
+        store.listOverlay(), store.listCurated(), store.listRetirements({ includeUndone: true }),
+      ]);
+      const activeLists = [...curated].filter(([slug]) => active.has(slug));
       return send(res, 200, {
         revision: await store.overlayRevision(),
         exportedFrom: 'provenance-mcp admin', exportedAt: new Date().toISOString(),
         note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems are aliases only unless a curated picker explicitly lists them.',
-        entries: (await store.listOverlay()).map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
-          ...(e.systems.length ? { systems: e.systems } : {}), ...(e.note ? { note: e.note } : {}) })),
+        entries: entries.map(e => {
+          const systems = e.systems.filter(slug => active.has(slug));
+          return { label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
+            ...(e.localModel ? { localModel: e.localModel } : {}), ...(systems.length ? { systems } : {}), ...(e.note ? { note: e.note } : {}) };
+        }),
         ...(retirements.size ? { retirements: [...retirements.values()] } : {}),
-        ...await (async () => {
-          const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
-          if (!curated.size) return {};
-          const labels = new Map(entries.map(e => [e.id, e.label]));
-          return { curated: Object.fromEntries([...curated].map(([k, v]) => [k, entries.filter(e => v.has(e.id)).map(e => labels.get(e.id)!)])) };
-        })(),
+        ...(activeLists.length ? { curated: Object.fromEntries(activeLists.map(([slug, ids]) =>
+          [slug, entries.filter(e => ids.has(e.id)).map(e => e.label)])) } : {}),
       }, { 'content-disposition': 'attachment; filename="overlay.json"' });
     }
     if (path === '/api/overlay' && req.method === 'POST') return saveOverlay(req, res);
     const retirement = /^\/api\/overlay\/(\d+)\/retire$/.exec(path);
     if (retirement && req.method === 'POST') return retireModel(Number(retirement[1]), req, res);
     if (retirement && req.method === 'DELETE') {
-      const undone = await store.undoModelRetirement(Number(retirement[1]), url.searchParams.get('recordedAt') ?? undefined);
+      const version = url.searchParams.get('version');
+      if (!version) throw new HttpError(400, 'Pass the current retirement version.');
+      const undone = await store.undoModelRetirement(Number(retirement[1]), version);
       if (!undone) throw new HttpError(404, 'No such model retirement.');
       await options.follower?.rebuildTable();
       return send(res, 200, { retirement: undone, revision: await store.overlayRevision() });
@@ -705,12 +731,10 @@ export function createApp(options: AppOptions) {
     if (path === '/mcp') return handleMcp(req, res);
     if (path === '/api/match-table' && req.method === 'GET') {
       const current = table.current();
-      const headers = { 'cache-control': 'no-cache' };
-      const t = current.table.t;
-      if (url.searchParams.get('view') === 'credit' && t.modelAliases) {
-        return send(res, 200, { ...t, overlay: t.modelAliases }, headers);
-      }
-      return send(res, 200, current.text, headers);
+      const schema = url.searchParams.get('schema') ?? '1';
+      if (schema !== '1' && schema !== '2') throw new HttpError(400, 'Supported match table schemas are 1 and 2.');
+      if (schema === '2' && url.searchParams.get('view') === 'credit') throw new HttpError(400, 'The credit compatibility view uses schema 1.');
+      return send(res, 200, schema === '2' ? current.pickerText : current.legacyText, { 'cache-control': 'no-cache' });
     }
     if (path === '/api/sightings' && req.method === 'GET') {
       const status = url.searchParams.get('status');

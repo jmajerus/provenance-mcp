@@ -201,6 +201,7 @@
       "label": "Spark 2.0",
       "model": null,
       "local": true,
+      "localModel": "muse-spark-2.0",
       "systems": [
         "muse",
         "muse-code"
@@ -211,6 +212,7 @@
       "label": "Muse Spark 2.0",
       "model": null,
       "local": true,
+      "localModel": "muse-spark-2.0",
       "systems": [
         "muse",
         "muse-code"

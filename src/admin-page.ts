@@ -385,7 +385,8 @@ let retirementFromSystem = false;
 function closeModelEditor() {
   form.hidden = true;
   $('#overlay-workbench').classList.remove('editing');
-  if (modelTrigger?.isConnected) modelTrigger.focus();
+  if (modelTrigger?.isConnected && !modelTrigger.hidden) modelTrigger.focus();
+  else if (modelStatus === 'retired') $('[data-model-status=retired]').focus();
   else $('#overlay-add').focus();
 }
 function showModelEditor(entry, trigger) {
@@ -464,7 +465,6 @@ function showModelStatus(status) {
   }
   $('#overlay-offer-heading').textContent = status === 'retired' ? 'Retirement' : 'Offered to';
   $('#overlay-add').hidden = status === 'retired';
-  if (status === 'retired' && !form.hidden) closeModelEditor();
   renderModels();
 }
 for (const button of document.querySelectorAll('[data-model-status]')) {
@@ -472,7 +472,14 @@ for (const button of document.querySelectorAll('[data-model-status]')) {
 }
 const retirementDialog = $('#retirement-dialog');
 const retirementForm = $('#retirement-form');
+function sameCatalogModel(first, second) {
+  if (first.model) return first.model.toLowerCase() === second.model?.toLowerCase();
+  if (first.localModel) return !second.model && first.localModel === second.localModel;
+  return first.id === second.id;
+}
 function showRetirement(entry, fromSystem = false) {
+  const editing = !form.hidden && modelEntries.find(model => model.id === Number(form.id.value));
+  if (editing && sameCatalogModel(entry, editing) && !confirm('Retiring this model will discard its open edit. Continue?')) return;
   retirementEntry = entry;
   retirementFromSystem = fromSystem;
   const action = entry.retirement ? 'Edit retirement' : 'Retire model';
@@ -488,8 +495,10 @@ function retirementButton(entry, fromSystem) {
     onclick: () => showRetirement(entry, fromSystem) });
 }
 function applyRetirement(entry, retirement) {
-  const model = retirement.model?.toLowerCase();
-  const matches = candidate => model ? candidate.model?.toLowerCase() === model : candidate.id === entry.id;
+  const identity = { ...retirement, id: entry.id };
+  const matches = candidate => sameCatalogModel(identity, candidate);
+  const editing = !form.hidden && modelEntries.find(model => model.id === Number(form.id.value));
+  if (editing && matches(editing)) closeModelEditor();
   const archive = candidate => matches(candidate) ? { ...candidate, retirement, offeredTo: [] } : candidate;
   modelEntries = modelEntries.map(archive);
   if (offerCatalog) offerCatalog.entries = offerCatalog.entries.map(archive);
@@ -513,7 +522,7 @@ function applyRetirement(entry, retirement) {
 }
 async function undoRetirement(entry, retirement, checkpoint) {
   try {
-    const current = '/api/overlay/' + entry.id + '/retire?recordedAt=' + encodeURIComponent(retirement.recordedAt);
+    const current = '/api/overlay/' + entry.id + '/retire?version=' + encodeURIComponent(retirement.version ?? retirement.recordedAt);
     await api(current, { method: 'DELETE' });
     if (offerView && offerState) {
       await loadOffers(offerState.info.system.slug, { preserveDraft: true, checkpoint });

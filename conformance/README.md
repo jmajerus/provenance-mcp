@@ -133,10 +133,11 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
    written, then as `"<system label> <model>"`. That second form restores
    prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match
    `modelName`. A name shared by two or more maker rows does not match at this step.
-5. **Overlay label:** compare with overlay labels in the same two forms.
-   An overlay entry's `systems` list scopes pickers only. It does not restrict matching.
-   Match `overlayLabel`. A `local` overlay entry gives `id: null`,
-   `local: true`, and `pickerLabel` set to the overlay label, with no warning.
+5. **Catalog alias:** compare with alias labels in the same two forms. The
+   schema 1 fixtures store aliases in `overlay`. Schema 2 stores them in
+   `modelAliases` and uses `overlay` for system picker offers. Match
+   `overlayLabel`. A local alias gives `id: null`, `local: true`, and
+   `pickerLabel` set to the alias label, with no warning.
 6. Otherwise the model is unresolved: match `unlisted` with no warning when the
    contributor has `unlisted: true`, else match `unresolved` with `unknownModel`.
 
@@ -164,7 +165,7 @@ Result fields:
 | `name` | the models.dev name |
 | `maker` | the row's provider, if it is a maker, else `null` |
 | `makerLabel` | the maker's label |
-| `pickerLabel` | the first overlay label whose `model` is `id`, else `null` |
+| `pickerLabel` | the first catalog alias whose `model` is `id`, else `null` |
 | `local` | `true` only for a local overlay entry |
 | `written` | the model string as written |
 | `match` | how it matched |

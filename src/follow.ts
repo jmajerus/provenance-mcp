@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import type { ClientFingerprint, MatchTable, ModelAlias } from './rules/table.js';
+import type { ClientFingerprint, MatchTable, ModelAlias, TableModel } from './rules/table.js';
 import { modelKey, type Store } from './store.js';
 import { servedSystems } from './offers.js';
 
@@ -118,18 +118,18 @@ export class Follower {
     const slugs = table.systems.map(x => x.slug);
     const catalog = overlay?.entries ?? base.modelAliases ?? base.overlay;
     const alias = (entry: ModelAlias): ModelAlias => {
-      const { label, model, local } = entry;
+      const { label, model, local, localModel } = entry;
       const record = overlay?.retirements.get(modelKey(entry));
       const retired = record?.undoneAt ? undefined : record ?? entry.retirement;
-      return { label, model, ...(local ? { local: true } : {}),
+      return { label, model, ...(local ? { local: true } : {}), ...(localModel ? { localModel } : {}),
         ...(retired ? { retirement: { effectiveOn: retired.effectiveOn, recordedAt: retired.recordedAt } } : {}) };
     };
     const offers = overlay
       ? overlay.entries.map(e => ({ ...alias(e), systems: servedSystems(e, overlay.curated, slugs) }))
       : base.overlay.map(e => ({ ...alias(e), systems: slugs.filter(slug => e.systems?.includes(slug)) }));
     let models = base.models;
-    if (overlay?.retirements.size) {
-      const byId = new Map(base.models.map(m => [m.id.toLowerCase(), m]));
+    if (overlay) {
+      const byId = new Map<string, TableModel>(base.models.map(({ retirement: _retirement, ...model }) => [model.id.toLowerCase(), model]));
       for (const retired of overlay.retirements.values()) {
         if (!retired.model) continue;
         const id = retired.model.toLowerCase();
@@ -142,7 +142,7 @@ export class Follower {
       }
       models = [...byId.values()];
     }
-    table = { ...table, models, modelAliases: catalog.map(alias), overlay: offers.filter(e => e.systems.length && !e.retirement),
+    table = { ...table, schema: 2, models, modelAliases: catalog.map(alias), overlay: offers.filter(e => e.systems.length && !e.retirement),
       ...(overlay ? { sources: { ...table.sources, overlay: { revision: overlay.revision, source: 'service' } } } : {}) };
     if (clients) {
       table = { ...table, clients: clients.entries.map(e => stripNote(e.rule)),

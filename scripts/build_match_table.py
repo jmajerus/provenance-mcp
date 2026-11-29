@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the production match table (schema 1) from its four sources.
+"""Build the production match table (schema 2).
 
     python3 scripts/build_match_table.py \
         --models-dev /path/to/api.json --snapshot-date YYYY-MM-DD \
@@ -12,7 +12,7 @@ Sources:
 - data/overlay.json, data/credit.json and data/clients.json from this repo.
 
 Standard library only. This is an interim builder: it moves into the shared
-package when that exists. See docs/DESIGN.md, "Match table, schema 1".
+package when that exists. See the "Match table" section of docs/DESIGN.md.
 """
 import argparse
 import json
@@ -77,8 +77,11 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
                               "status": row.get("status")})
             models.append(entry)
     def model_key(entry):
-        return ("id:" + entry["model"].lower() if entry.get("model")
-                else "local:" + " ".join(entry["label"].split()).lower())
+        if entry.get("model"):
+            return "id:" + entry["model"].lower()
+        if entry.get("localModel"):
+            return "local-id:" + entry["localModel"]
+        return "local:" + " ".join(entry["label"].split()).lower()
 
     retirements = {model_key(r): r for r in overlay.get("retirements", [])}
     by_id = {r["id"].lower(): r for r in models}
@@ -120,6 +123,8 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         item = {"label": e["label"], "model": e.get("model")}
         if e.get("local"):
             item["local"] = True
+        if e.get("localModel"):
+            item["localModel"] = e["localModel"]
         record = retirements.get(model_key(e))
         retired = record if record and not record.get("undoneAt") else None
         if retired:
@@ -131,7 +136,7 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
             out_overlay.append({**item, "systems": served})
 
     return {
-        "schema": 1,
+        "schema": 2,
         "generated": f"{snapshot_date}T00:00:00Z",
         "sources": {
             "generativeSystems": {"version": state["version"], "log": state["log"]},

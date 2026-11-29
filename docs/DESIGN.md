@@ -555,16 +555,18 @@ It does not edit systems or providers; terminology-mcp's editor does.
 It replaces Concept Clusters' `/admin/model-suggestions` page, its D1 model
 list, and the `modelSuggestions` freeze kind.
 
-## Match table, schema 1
+## Match table
 
 The match table is a single JSON document, served by provenance-mcp at
 `GET /api/match-table`. Apps on the cluster query the service rather than
 keep copies (John, 2026-11-28). The service keeps a local cache file of the
-served table; it isn't a copy for others.
+served table. The endpoint defaults to schema 1, which carries the full
+credit alias catalog in `overlay`. Schema 2 is available through
+`GET /api/match-table?schema=2` and is the format published by the builder.
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "generated": "2026-11-27T00:00:00Z",
   "sources": {
     "generativeSystems": { "version": 695, "log": "b8e1db33-…" },
@@ -624,12 +626,11 @@ served table; it isn't a copy for others.
   rules from the service's database (seeded from `data/clients.json`), used
   by the stamping service. iasp-build
   ignores it.
-- **`overlay`** contains picker offers. Every served entry names at least one
-  system in `systems`.
-- **`modelAliases`** (additive in schema 1) is the full ordered credit-matching
-  catalog. Older tables carry aliases in `overlay`. Legacy credit-only
-  consumers can request `/api/match-table?view=credit` to receive the complete
-  alias catalog in their original field. Picker consumers use the default view.
+- **`overlay`** contains picker offers in schema 2. Every served entry names
+  at least one system in `systems`. Picker consumers request `?schema=2`.
+- **`modelAliases`** is the full ordered credit-matching catalog in schema 2.
+  Schema 1 carries the same aliases in `overlay`. `?view=credit` also selects
+  schema 1.
 
 ### Picker offers
 
@@ -650,11 +651,11 @@ recorded when the system offers them. An app can provide its own override.
   removes all aliases of that model from picker offers and keeps their
   retirement metadata in `modelAliases`. Canonical models retain their ID
   and model metadata in the match table even if a new upstream snapshot
-  drops them. Undo clears the retirement status, retains the record and the
-  historical snapshot, and restores assignments still present in the picker
-  configuration. Edits to an existing curated list preserve its hidden
-  retired assignments. Replacing a curated list with model assignments
-  follows the new configuration.
+  drops them. Local aliases can share a `localModel` identifier to retire
+  together. Undo checks the version of the retirement being reversed, keeps
+  its historical snapshot, and restores assignments still present in the
+  picker configuration. Saving a curated list preserves hidden retired
+  assignments. Switching to model assignments follows the stored scopes.
 - Every overlay write takes the overlay revision row first, so edits do not
   interleave. `overlay.json` stores assignments in each entry's `systems` and
   curated lists in `curated: {system: [labels]}`. Exports also carry
@@ -676,7 +677,7 @@ recorded when the system offers them. An app can provide its own override.
   package later.
 - **Consumers** don't vendor the table. They query the service, which serves
   the committed table merged with live systems and the database's overlay.
-- **Concept Clusters' pickers** read `GET /api/match-table` at run time.
+- **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
   labels and 8 flagged local exceptions. Revision 2 added "Muse Spark 2.0",
   the full form of "Spark 2.0". Three exceptions have a candidate models.dev

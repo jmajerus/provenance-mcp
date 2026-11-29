@@ -85,6 +85,7 @@ export interface OverlayEntry {
   label: string;
   model: string | null;
   local: boolean;
+  localModel?: string | null;
   systems: string[];
   note: string | null;
   updatedAt: string;
@@ -95,11 +96,13 @@ export interface ModelRetirement extends Retirement {
   model: string | null;
   snapshot: TableModel | null;
   note: string | null;
+  localModel?: string | null;
+  version?: number;
   undoneAt?: string;
 }
 export interface OfferRemoval { label: string; model: string | null; recordedAt: string; effectiveOn: string | null }
-export const modelKey = (entry: { model: string | null; label: string }) =>
-  entry.model ? `id:${entry.model.toLowerCase()}` : `local:${sightingKey(entry.label)}`;
+export const modelKey = (entry: { model: string | null; label: string; localModel?: string | null }) =>
+  entry.model ? `id:${entry.model.toLowerCase()}` : entry.localModel ? `local-id:${entry.localModel}` : `local:${sightingKey(entry.label)}`;
 export class RetiredModelError extends Error {}
 
 /** One client identification rule, as stored. Order is priority: the first rule that matches wins. */
@@ -164,6 +167,15 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE model_retirements (key text PRIMARY KEY, record jsonb NOT NULL);
    CREATE TABLE offer_removals (id bigserial PRIMARY KEY, system text NOT NULL, record jsonb NOT NULL);
    CREATE INDEX offer_removals_system ON offer_removals (system, id DESC);`,
+  `ALTER TABLE overlay ADD COLUMN local_model text;
+   UPDATE overlay SET local_model = 'muse-spark-2.0'
+     WHERE local AND model IS NULL AND label_key IN ('spark 2.0', 'muse spark 2.0');
+   INSERT INTO model_retirements (key, record)
+     SELECT 'local-id:muse-spark-2.0', record || '{"localModel":"muse-spark-2.0"}'::jsonb
+     FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0')
+     ORDER BY COALESCE(record->>'undoneAt', record->>'recordedAt') DESC, key LIMIT 1
+     ON CONFLICT (key) DO NOTHING;
+   DELETE FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0');`,
 ];
 
 /** Check-in events kept for pairing probes; older ones are pruned. */
@@ -381,9 +393,9 @@ export class Store {
       await tx.query('DELETE FROM curated_systems');
       const ids = new Map<string, number>();
       for (const [i, e] of entries.entries()) {
-        const r = await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-          [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at]);
+        const r = await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at, local_model)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+          [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at, e.localModel ?? null]);
         ids.set(sightingKey(e.label), r.rows[0].id);
       }
       for (const [system, labels] of Object.entries(curated)) {
@@ -421,7 +433,9 @@ export class Store {
       const entry = rowToOverlay(row);
       const key = modelKey(entry);
       const previous = (await tx.query<{ record: ModelRetirement }>('SELECT record FROM model_retirements WHERE key = $1', [key])).rows[0]?.record;
+      const version = (await new Store(tx).overlayRevision()) + 1;
       const record: ModelRetirement = { ...details, label: previous?.label ?? entry.label, model: entry.model,
+        ...(entry.localModel ? { localModel: entry.localModel } : {}), version,
         snapshot: previous?.snapshot ?? (entry.model ? lookup(entry.model)
           ?? { id: entry.model, provider: entry.model.split('/')[0], name: entry.label } : null),
         recordedAt: previous && !previous.undoneAt ? previous.recordedAt : new Date().toISOString() };
@@ -436,14 +450,14 @@ export class Store {
     });
   }
 
-  async undoModelRetirement(id: number, recordedAt?: string) {
+  async undoModelRetirement(id: number, version: string) {
     return this.db.transaction(async tx => {
       await lockRevision(tx, 'overlay.revision');
       const row = (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
       if (!row) return null;
       const key = modelKey(rowToOverlay(row));
       const previous = (await tx.query<{ record: ModelRetirement }>('SELECT record FROM model_retirements WHERE key = $1', [key])).rows[0]?.record;
-      if (previous && recordedAt && previous.recordedAt !== recordedAt) {
+      if (previous && String(previous.version ?? previous.recordedAt) !== version) {
         throw new RetiredModelError('This retirement changed. Reload the catalog before undoing it.');
       }
       if (!previous || previous.undoneAt) return previous ?? null;
@@ -473,31 +487,36 @@ export class Store {
       const retirements = await new Store(tx).listRetirements();
       const previousRow = id === undefined ? null : (await tx.query('SELECT * FROM overlay WHERE id = $1', [id])).rows[0];
       const previous = previousRow ? rowToOverlay(previousRow) : null;
-      if (retirements.has(modelKey(input)) || (previous && retirements.has(modelKey(previous)))) {
+      const localModel = input.local ? (input.localModel === undefined ? previous?.localModel ?? null : input.localModel) : null;
+      const updated = { ...input, localModel };
+      if (retirements.has(modelKey(updated)) || (previous && retirements.has(modelKey(previous)))) {
         throw new RetiredModelError('Retired models remain in the historical catalog.');
       }
-      const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date()];
+      const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date(), localModel];
       let rid = id;
       if (id === undefined) {
         const position = ((await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1) + 1;
-        rid = (await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, position)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...args, position])).rows[0].id;
+        rid = (await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, local_model, position)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, [...args, position])).rows[0].id;
       } else {
-        await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6, updated_at = $7
-          WHERE id = $8`, [...args, id]);
+        await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6,
+          updated_at = $7, local_model = $8 WHERE id = $9`, [...args, id]);
       }
       const curated = new Map((await tx.query<{ system: string; entries: number[] }>('SELECT system, entries FROM curated_systems')).rows
         .map(row => [row.system, new Set(row.entries)]));
+      if (previous) {
+        const identityChanged = modelKey(previous) !== modelKey(updated);
+        for (const system of new Set([...previous.systems, ...curated.keys()])) {
+          if (isOffered(system, previous, curated) && (identityChanged || !isOffered(system, { ...updated, id: previous.id }, curated))) {
+            await recordOfferRemoval(tx, system, previous, effectiveOn, new Date());
+          }
+        }
+      }
       for (const system of input.systems) {
         const list = curated.get(system);
         if (!list || list.has(rid!)) continue;
         list.add(rid!);
         await tx.query('UPDATE curated_systems SET entries = $1, updated_at = $2 WHERE system = $3', [JSON.stringify([...list]), new Date(), system]);
-      }
-      if (previous) {
-        for (const system of previous.systems.filter(s => !curated.has(s) && !input.systems.includes(s))) {
-          await recordOfferRemoval(tx, system, previous, effectiveOn, new Date());
-        }
       }
       await bumpRevision(tx);
       return rid!;
@@ -532,8 +551,8 @@ export class Store {
       }
       for (const e of entries) {
         if (retirements.has(modelKey(e))) {
-          // Keep hidden assignments through edits to an existing curated list so undo can restore them.
-          if (mode === 'curated' && curated.get(system)?.has(e.id)) want.add(e.id);
+          // Retain hidden assignments from either prior mode so undo can restore them.
+          if (mode === 'curated' && isOffered(system, e, curated)) want.add(e.id);
         } else if (isOffered(system, e, curated) && !want.has(e.id)) {
           await recordOfferRemoval(tx, system, e, effectiveOn, at);
         }
@@ -642,6 +661,7 @@ async function bumpRevision(db: Db, key = 'overlay.revision') {
 function rowToOverlay(r: Record<string, unknown>): OverlayEntry {
   return {
     id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === true,
+    ...((r.local_model as string | null) ? { localModel: r.local_model as string } : {}),
     systems: r.systems as string[], note: (r.note as string | null) ?? null, updatedAt: iso(r.updated_at)!,
   };
 }

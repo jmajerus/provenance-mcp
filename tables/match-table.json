@@ -1,5 +1,5 @@
 {
- "schema": 1,
+ "schema": 2,
  "generated": "2026-11-27T00:00:00Z",
  "sources": {
   "generativeSystems": {
@@ -51483,7 +51483,8 @@
    "systems": [
     "muse",
     "muse-code"
-   ]
+   ],
+   "localModel": "muse-spark-2.0"
   },
   {
    "label": "Muse Spark 2.0",
@@ -51492,7 +51493,8 @@
    "systems": [
     "muse",
     "muse-code"
-   ]
+   ],
+   "localModel": "muse-spark-2.0"
   },
   {
    "label": "Spark 1.3",
@@ -51682,12 +51684,14 @@
   {
    "label": "Spark 2.0",
    "model": null,
-   "local": true
+   "local": true,
+   "localModel": "muse-spark-2.0"
   },
   {
    "label": "Muse Spark 2.0",
    "model": null,
-   "local": true
+   "local": true,
+   "localModel": "muse-spark-2.0"
   },
   {
    "label": "Spark 1.3",

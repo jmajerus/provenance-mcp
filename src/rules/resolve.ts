@@ -11,7 +11,7 @@ export type ModelMatch = 'providerId' | 'modelId' | 'modelName' | 'overlayLabel'
 export interface Resolution {
   kind: 'human' | 'generative';
   system: { slug: string | null; label: string | null; status: string | null; provider: string | null; providerLabel: string | null; match: SystemMatch };
-  model: { id: string | null; name: string | null; maker: string | null; makerLabel: string | null; pickerLabel: string | null; local: boolean; written: string | null; match: ModelMatch; retirement?: Retirement };
+  model: { id: string | null; name: string | null; maker: string | null; makerLabel: string | null; pickerLabel: string | null; local: boolean; localModel?: string; written: string | null; match: ModelMatch; retirement?: Retirement };
   warnings: string[];
 }
 
@@ -109,6 +109,7 @@ function resolveModel(table: Table, written: string | null, systemLabel: string 
     const o = table.overlayByLabel.get(N(c));
     if (!o) continue;
     if (o.local || !o.model) return { ...modelOut(table, null, 'overlayLabel', w, true, o.label),
+      ...(o.localModel ? { localModel: o.localModel } : {}),
       ...(o.retirement ? { retirement: o.retirement } : {}) };
     const row = table.modelsById.get(o.model.toLowerCase());
     if (row) return modelOut(table, row, 'overlayLabel', w);

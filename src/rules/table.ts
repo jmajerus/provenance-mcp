@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-/** Match table, schema 1 (docs/DESIGN.md, "Match table, schema 1"). */
+/** Match table. Schema 2 separates picker offers from credit aliases. */
 export interface TableSystem {
   slug: string; label: string; altLabels: string[]; status: string; provider: string | null;
   links?: { uri: string; match: string }[];
@@ -12,7 +12,7 @@ export interface TableModel {
   id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null;
   retirement?: Retirement;
 }
-export interface ModelAlias { label: string; model: string | null; local?: boolean; retirement?: Retirement }
+export interface ModelAlias { label: string; model: string | null; local?: boolean; localModel?: string | null; retirement?: Retirement }
 export interface TableOverlay extends ModelAlias { systems?: string[] }
 export interface ClientFingerprint {
   system: string;
@@ -30,7 +30,7 @@ export interface ClientFingerprint {
   note?: string;
 }
 export interface MatchTable {
-  schema: 1;
+  schema: 1 | 2;
   sources: Record<string, unknown>;
   providers: { slug: string; label: string; altLabels?: string[]; status: string }[];
   systems: TableSystem[];
@@ -62,7 +62,7 @@ export class Table {
   readonly overlayByLabel = new Map<string, TableOverlay>();
 
   constructor(readonly t: MatchTable) {
-    if (t.schema !== 1) throw new Error(`match table schema ${String(t.schema)} is not supported`);
+    if (t.schema !== 1 && t.schema !== 2) throw new Error(`match table schema ${String(t.schema)} is not supported`);
     this.makers = new Map(t.makers.map(m => [m.id, m.label]));
     for (const p of t.providers) {
       this.providerKeys.add(N(p.label)); this.providerKeys.add(N(p.slug));

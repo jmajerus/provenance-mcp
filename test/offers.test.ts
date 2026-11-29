@@ -14,9 +14,10 @@ import { Table, type MatchTable } from '../src/rules/table.js';
 import { servedSystems, suggestOffers, type OfferEntry } from '../src/offers.js';
 
 const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
-type SeedEntry = { label: string; model: string | null; local?: boolean; systems?: string[]; note?: string };
+type SeedEntry = { label: string; model: string | null; local?: boolean; localModel?: string; systems?: string[]; note?: string };
 const seed = JSON.parse(readFileSync(fileURLToPath(new URL('../data/overlay.json', import.meta.url)), 'utf8')) as { revision: number; entries: SeedEntry[] };
-const toInput = (e: SeedEntry) => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null });
+const toInput = (e: SeedEntry) => ({ label: e.label, model: e.model, local: !!e.local, localModel: e.localModel,
+  systems: e.systems ?? [], note: e.note ?? null });
 const table = new Table(JSON.parse(readFileSync(baseTablePath, 'utf8')) as MatchTable);
 const slugs = table.t.systems.map(s => s.slug);
 let store: Store; let server: Server; let base: string; let runtimeTablePath: string;
@@ -70,8 +71,16 @@ test('the seed lists only recorded offers and keeps every credit alias', async (
   const runtime = JSON.parse(readFileSync(runtimeTablePath, 'utf8')) as MatchTable;
   assert.equal(runtime.modelAliases?.length, seed.entries.length);
   assert.ok(runtime.modelAliases?.some(e => e.label === 'Claude Opus 5'));
-  const legacyCredit = await (await call('GET', '/api/match-table?view=credit')).json() as MatchTable;
-  assert.deepEqual(legacyCredit.overlay, runtime.modelAliases);
+  const legacyCredit = await (await call('GET', '/api/match-table')).json() as MatchTable;
+  assert.equal(legacyCredit.schema, 1);
+  assert.equal(legacyCredit.modelAliases, undefined);
+  assert.deepEqual(legacyCredit.overlay.map(({ systems: _systems, ...alias }) => alias), runtime.modelAliases);
+  assert.ok(new Table(legacyCredit).overlayByLabel.has('claude opus 5'));
+  const picker = await (await call('GET', '/api/match-table?schema=2')).json() as MatchTable;
+  assert.equal(picker.schema, 2);
+  assert.deepEqual(picker.overlay, runtime.overlay);
+  assert.deepEqual(picker.modelAliases, runtime.modelAliases);
+  assert.equal((await call('GET', '/api/match-table?schema=3')).status, 400);
   const info = await offers('claude');
   assert.equal(info.mode, 'open');
   assert.deepEqual(info.offered, []);

@@ -22,7 +22,7 @@ applications don't stamp.
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded once from data/overlay.json). Edits take effect at once in the served table. |
 | `GET /api/overlay/export` | The overlay as an overlay.json file, with curated lists and retirement records, for committing back to the repo. |
 | `POST /api/overlay/{id}/retire` | Retire the model across all pickers while retaining its credit aliases. Optional `effectiveOn` date and `note`. |
-| `DELETE /api/overlay/{id}/retire` | Undo retirement and restore picker assignments that are still configured. Optional `recordedAt` query parameter guards against undoing a later retirement. |
+| `DELETE /api/overlay/{id}/retire?version=…` | Undo retirement and restore picker assignments that are still configured. Send the retirement record's `version`, or its `recordedAt` for records created before versions were added. |
 | `GET /api/offers/{system}`, `PUT /api/offers/{system}` | GET returns recorded offers, suggestions and recent removals. PUT accepts `{mode: "open" \| "curated", entries: [overlay ids], removedOn?}`. Open uses model assignments; curated saves an exact list. Both require explicit offers. |
 | `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
 | `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
@@ -30,7 +30,7 @@ applications don't stamp.
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
-| `GET /api/match-table` | The current match table (schema 1). `overlay` is for picker offers; `modelAliases` is for credit matching. Legacy credit-only consumers can request `?view=credit` to receive the complete alias catalog in `overlay`. |
+| `GET /api/match-table` | The match table in schema 1, with the full credit alias catalog in `overlay`. Request `?schema=2` for explicit picker offers in `overlay` and the complete credit alias catalog in `modelAliases`. |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
 | `POST /api/sightings/{key}/propose` | Propose a `newSystem` sighting to terminology-mcp: `{label, provider, slug?, scopeNote?}`. |
