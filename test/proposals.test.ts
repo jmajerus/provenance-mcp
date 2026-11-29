@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { createApp, EVIDENCE_LIMIT, sightingEvidence } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
@@ -35,12 +36,12 @@ before(async () => {
   });
   await new Promise<void>(r => fake.listen(0, '127.0.0.1', r));
   fakeBase = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
-  store = new Store(':memory:');
+  store = await Store.open(await pgliteDb());
   app = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath, terminologyUrl: fakeBase });
   await new Promise<void>(r => app.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
 });
-after(() => { app.close(); fake.close(); store.close(); });
+after(async () => { app.close(); fake.close(); await store.close(); });
 
 const json = { 'content-type': 'application/json' };
 const post = (path: string, body: object) => fetch(`${base}${path}`, { method: 'POST', headers: json, body: JSON.stringify(body) });
@@ -67,7 +68,7 @@ test('a proposal goes under the provider by stable id, with the sighting as evid
   const evidence = sent.evidence as Record<string, unknown>;
   assert.deepEqual([evidence.sighting, evidence.names, evidence.versions, evidence.reviewNote],
     ['nova-agent-cli', ['nova-agent-cli'], ['0.3'], 'Nova Agent, a Cursor product']);
-  const s = store.getSighting('nova-agent-cli');
+  const s = (await store.getSighting('nova-agent-cli'));
   assert.deepEqual([s?.proposal?.ok, s?.proposal?.term?.slug, s?.proposal?.change], [true, 'nova-agent', 700]);
 });
 
@@ -77,14 +78,14 @@ test('a refusal is recorded with terminology-mcp\'s reason', async () => {
   await post('/api/sightings/other%20agent/review', { status: 'newSystem' });
   const res = await post('/api/sightings/other%20agent/propose', { label: 'Other Agent', provider: 'openai' });
   assert.equal(res.status, 422);
-  const s = store.getSighting('other agent');
+  const s = (await store.getSighting('other agent'));
   assert.deepEqual([s?.proposal?.ok, s?.proposal?.status], [false, 422]);
   assert.match(String(s?.proposal?.error), /Pass source/);
   refuse = null;
 });
 
 test('terminology-mcp unreachable is a 502 and is recorded', async () => {
-  const dead = new Store(':memory:');
+  const dead = await Store.open(await pgliteDb());
   const deadApp = createApp({ store: dead, access: { lanHosts: [] }, matchTablePath: tablePath, terminologyUrl: 'http://127.0.0.1:1' });
   await new Promise<void>(r => deadApp.listen(0, '127.0.0.1', r));
   const b = `http://127.0.0.1:${(deadApp.address() as AddressInfo).port}`;
@@ -92,8 +93,8 @@ test('terminology-mcp unreachable is a 502 and is recorded', async () => {
   await fetch(`${b}/api/sightings/x-agent/review`, { method: 'POST', headers: json, body: JSON.stringify({ status: 'newSystem' }) });
   const res = await fetch(`${b}/api/sightings/x-agent/propose`, { method: 'POST', headers: json, body: JSON.stringify({ label: 'X', provider: 'openai' }) });
   assert.equal(res.status, 502);
-  assert.deepEqual([dead.getSighting('x-agent')?.proposal?.ok, dead.getSighting('x-agent')?.proposal?.status], [false, 0]);
-  deadApp.close(); dead.close();
+  assert.deepEqual([(await dead.getSighting('x-agent'))?.proposal?.ok, (await dead.getSighting('x-agent'))?.proposal?.status], [false, 0]);
+  deadApp.close(); await dead.close();
 });
 
 test('an altLabel review makes that client name identify the system in stamps', async () => {

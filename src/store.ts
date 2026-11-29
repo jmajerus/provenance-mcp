@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import type { Db } from './db.js';
 
 /**
  * Sightings and probes. Privacy rule (handoff from terminology-mcp): store only what a client says about
@@ -120,231 +120,220 @@ const addTo = (list: string[], value: string | null | undefined) => {
   return list;
 };
 
-export class Store {
-  readonly db: Database.Database;
+/** Schema migrations, applied in order and recorded in schema_migrations. Never edit one that has shipped. */
+const MIGRATIONS: string[] = [
+  `CREATE TABLE sightings (
+     key text PRIMARY KEY,
+     names jsonb NOT NULL, titles jsonb NOT NULL, versions jsonb NOT NULL, user_agents jsonb NOT NULL, sources jsonb NOT NULL,
+     first_seen timestamptz NOT NULL, last_seen timestamptz NOT NULL, count integer NOT NULL,
+     status text NOT NULL DEFAULT 'unreviewed', system text, note text, reviewed_at timestamptz,
+     automatic boolean NOT NULL DEFAULT true, proposal jsonb);
+   CREATE INDEX sightings_status ON sightings (status);
+   CREATE TABLE stamps (id bigserial PRIMARY KEY, captured_at timestamptz NOT NULL, app text NOT NULL, record jsonb NOT NULL);
+   CREATE INDEX stamps_app ON stamps (app, id DESC);
+   CREATE TABLE probes (id bigserial PRIMARY KEY, captured_at timestamptz NOT NULL, record jsonb NOT NULL);
+   CREATE TABLE overlay (
+     id serial PRIMARY KEY, label text NOT NULL, label_key text NOT NULL UNIQUE, model text,
+     local boolean NOT NULL DEFAULT false, systems jsonb NOT NULL DEFAULT '[]', note text,
+     position integer NOT NULL, updated_at timestamptz NOT NULL);
+   CREATE TABLE kv (key text PRIMARY KEY, value jsonb NOT NULL);`,
+];
 
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma('journal_mode = WAL');
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS sightings (
-        key TEXT PRIMARY KEY,
-        names TEXT NOT NULL,
-        titles TEXT NOT NULL,
-        versions TEXT NOT NULL,
-        user_agents TEXT NOT NULL,
-        sources TEXT NOT NULL,
-        first_seen TEXT NOT NULL,
-        last_seen TEXT NOT NULL,
-        count INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'unreviewed'
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS stamps (
-        id INTEGER PRIMARY KEY,
-        captured_at TEXT NOT NULL,
-        app TEXT NOT NULL,
-        record TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS overlay (
-        id INTEGER PRIMARY KEY,
-        label TEXT NOT NULL,
-        label_key TEXT NOT NULL UNIQUE,
-        model TEXT,
-        local INTEGER NOT NULL DEFAULT 0,
-        systems TEXT NOT NULL DEFAULT '[]',
-        note TEXT,
-        position INTEGER NOT NULL,
-        updated_at TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS kv (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS probes (
-        id INTEGER PRIMARY KEY,
-        captured_at TEXT NOT NULL,
-        record TEXT NOT NULL
-      ) STRICT;
-    `);
-    const columns = new Set((this.db.prepare('PRAGMA table_info(sightings)').all() as { name: string }[]).map(c => c.name));
-    for (const [name, type] of [['system', 'TEXT'], ['note', 'TEXT'], ['reviewed_at', 'TEXT'], ['automatic', 'INTEGER NOT NULL DEFAULT 1'],
-      ['proposal', 'TEXT']]) {
-      if (!columns.has(name)) this.db.exec(`ALTER TABLE sightings ADD COLUMN ${name} ${type}`);
+const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null || v === undefined ? null : new Date(String(v)).toISOString());
+
+/**
+ * The service's storage on Postgres: sightings, stamps, probes, the model overlay, and small state (kv).
+ * Privacy rule: store only what a client says about itself, never a user, Access subject, session or IP.
+ */
+export class Store {
+  private constructor(readonly db: Db) {}
+
+  static async open(db: Db): Promise<Store> {
+    await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const applied = new Set((await db.query<{ version: number }>('SELECT version FROM schema_migrations')).rows.map(r => r.version));
+    for (let i = 0; i < MIGRATIONS.length; i++) {
+      if (applied.has(i + 1)) continue;
+      await db.transaction(async tx => {
+        for (const statement of MIGRATIONS[i].split(/;\s*\n/).map(x => x.trim()).filter(Boolean)) await tx.query(statement);
+        await tx.query('INSERT INTO schema_migrations (version) VALUES ($1)', [i + 1]);
+      });
     }
+    return new Store(db);
   }
 
   /** Set a sighting's review status. Returns the updated sighting, or null when it doesn't exist. */
-  setReview(key: string, review: SightingReview, now = new Date()): Sighting | null {
-    const result = this.db.prepare(`UPDATE sightings SET status = ?, system = ?, note = ?, reviewed_at = ?, automatic = ? WHERE key = ?`)
-      .run(review.status, review.system ?? null, review.note ?? null, now.toISOString(), review.automatic ? 1 : 0, key);
-    return result.changes ? this.getSighting(key) : null;
+  async setReview(key: string, review: SightingReview, now = new Date()): Promise<Sighting | null> {
+    const r = await this.db.query('UPDATE sightings SET status = $1, system = $2, note = $3, reviewed_at = $4, automatic = $5 WHERE key = $6',
+      [review.status, review.system ?? null, review.note ?? null, now, review.automatic, key]);
+    return r.rowCount ? this.getSighting(key) : null;
   }
 
-  setProposal(key: string, outcome: ProposalOutcome) {
-    this.db.prepare('UPDATE sightings SET proposal = ? WHERE key = ?').run(JSON.stringify(outcome), key);
+  async setProposal(key: string, outcome: ProposalOutcome) {
+    await this.db.query('UPDATE sightings SET proposal = $1 WHERE key = $2', [JSON.stringify(outcome), key]);
     return this.getSighting(key);
   }
 
   /** Every raw name of a sighting a reviewer mapped to a system, normalised → system slug. */
-  reviewedNames(): Map<string, string> {
+  async reviewedNames(): Promise<Map<string, string>> {
     const map = new Map<string, string>();
-    for (const s of this.listSightings('altLabel')) {
+    for (const s of await this.listSightings('altLabel')) {
       if (!s.system) continue;
       for (const n of s.names) map.set(sightingKey(n), s.system);
     }
     return map;
   }
 
-  listSightings(status?: SightingStatus): Sighting[] {
-    const rows = (status
-      ? this.db.prepare('SELECT * FROM sightings WHERE status = ? ORDER BY last_seen DESC').all(status)
-      : this.db.prepare('SELECT * FROM sightings ORDER BY last_seen DESC').all()) as Record<string, unknown>[];
-    return rows.map(rowToSighting);
+  async listSightings(status?: SightingStatus): Promise<Sighting[]> {
+    const r = status
+      ? await this.db.query('SELECT * FROM sightings WHERE status = $1 ORDER BY last_seen DESC', [status])
+      : await this.db.query('SELECT * FROM sightings ORDER BY last_seen DESC');
+    return r.rows.map(rowToSighting);
   }
 
   /** Record one self-report. Returns the updated sighting, or null when the name is unusable. */
-  recordSighting(report: ClientSelfReport, source: SightingSource, now = new Date()): Sighting | null {
+  async recordSighting(report: ClientSelfReport, source: SightingSource, now = new Date()): Promise<Sighting | null> {
     const name = clip(report.name);
     if (!name) return null;
     const key = sightingKey(name);
-    const at = now.toISOString();
-    const existing = this.getSighting(key);
-    const s: Sighting = existing ?? {
-      key, names: [], titles: [], versions: [], userAgents: [], sources: [],
-      firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed', system: null, note: null, reviewedAt: null, automatic: true,
-      proposal: null,
-    };
-    addTo(s.names, name);
-    addTo(s.titles, clip(report.title));
-    addTo(s.versions, clip(report.version));
-    addTo(s.userAgents, clip(report.userAgent));
-    if (!s.sources.includes(source)) s.sources.push(source);
-    s.lastSeen = at;
-    s.count += 1;
-    this.db.prepare(`
-      INSERT INTO sightings (key, names, titles, versions, user_agents, sources, first_seen, last_seen, count, status, automatic)
-      VALUES (@key, @names, @titles, @versions, @userAgents, @sources, @firstSeen, @lastSeen, @count, @status, 1)
-      ON CONFLICT(key) DO UPDATE SET names = @names, titles = @titles, versions = @versions,
-        user_agents = @userAgents, sources = @sources, last_seen = @lastSeen, count = @count
-    `).run({
-      key: s.key, firstSeen: s.firstSeen, lastSeen: s.lastSeen, count: s.count, status: s.status,
-      names: JSON.stringify(s.names), titles: JSON.stringify(s.titles), versions: JSON.stringify(s.versions),
-      userAgents: JSON.stringify(s.userAgents), sources: JSON.stringify(s.sources),
+    return this.db.transaction(async tx => {
+      const row = (await tx.query('SELECT * FROM sightings WHERE key = $1 FOR UPDATE', [key])).rows[0];
+      const at = now.toISOString();
+      const s: Sighting = row ? rowToSighting(row) : {
+        key, names: [], titles: [], versions: [], userAgents: [], sources: [],
+        firstSeen: at, lastSeen: at, count: 0, status: 'unreviewed', system: null, note: null, reviewedAt: null, automatic: true,
+        proposal: null,
+      };
+      addTo(s.names, name);
+      addTo(s.titles, clip(report.title));
+      addTo(s.versions, clip(report.version));
+      addTo(s.userAgents, clip(report.userAgent));
+      if (!s.sources.includes(source)) s.sources.push(source);
+      s.lastSeen = at;
+      s.count += 1;
+      await tx.query(`INSERT INTO sightings (key, names, titles, versions, user_agents, sources, first_seen, last_seen, count)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        ON CONFLICT (key) DO UPDATE SET names = $2, titles = $3, versions = $4, user_agents = $5, sources = $6,
+          last_seen = $8, count = $9`,
+        [key, JSON.stringify(s.names), JSON.stringify(s.titles), JSON.stringify(s.versions), JSON.stringify(s.userAgents),
+          JSON.stringify(s.sources), s.firstSeen, s.lastSeen, s.count]);
+      return s;
     });
-    return s;
   }
 
-  getSighting(key: string): Sighting | null {
-    const row = this.db.prepare('SELECT * FROM sightings WHERE key = ?').get(key) as Record<string, unknown> | undefined;
+  async getSighting(key: string): Promise<Sighting | null> {
+    const row = (await this.db.query('SELECT * FROM sightings WHERE key = $1', [key])).rows[0];
     return row ? rowToSighting(row) : null;
   }
 
-  recordProbe(record: ProbeRecord) {
-    this.db.prepare('INSERT INTO probes (captured_at, record) VALUES (?, ?)').run(record.capturedAt, JSON.stringify(record));
+  async recordProbe(record: ProbeRecord) {
+    await this.db.query('INSERT INTO probes (captured_at, record) VALUES ($1, $2)', [record.capturedAt, JSON.stringify(record)]);
   }
 
-  recordStamp(record: StampRecord) {
-    this.db.prepare('INSERT INTO stamps (captured_at, app, record) VALUES (?, ?, ?)')
-      .run(record.capturedAt, record.app, JSON.stringify(record));
+  async recordStamp(record: StampRecord) {
+    await this.db.query('INSERT INTO stamps (captured_at, app, record) VALUES ($1, $2, $3)', [record.capturedAt, record.app, JSON.stringify(record)]);
   }
 
-  listStamps(limit = 100, app?: string): StampRecord[] {
-    const rows = (app
-      ? this.db.prepare('SELECT record FROM stamps WHERE app = ? ORDER BY id DESC LIMIT ?').all(app, limit)
-      : this.db.prepare('SELECT record FROM stamps ORDER BY id DESC LIMIT ?').all(limit)) as { record: string }[];
-    return rows.map(r => JSON.parse(r.record));
+  async listStamps(limit = 100, app?: string): Promise<StampRecord[]> {
+    const r = app
+      ? await this.db.query<{ record: StampRecord }>('SELECT record FROM stamps WHERE app = $1 ORDER BY id DESC LIMIT $2', [app, limit])
+      : await this.db.query<{ record: StampRecord }>('SELECT record FROM stamps ORDER BY id DESC LIMIT $1', [limit]);
+    return r.rows.map(x => x.record);
   }
 
-  listProbes(limit = 100): ProbeRecord[] {
-    return (this.db.prepare('SELECT record FROM probes ORDER BY id DESC LIMIT ?').all(limit) as { record: string }[])
-      .map(r => JSON.parse(r.record));
+  async listProbes(limit = 100): Promise<ProbeRecord[]> {
+    return (await this.db.query<{ record: ProbeRecord }>('SELECT record FROM probes ORDER BY id DESC LIMIT $1', [limit])).rows.map(x => x.record);
   }
 
   /** The overlay is seeded once from the repo's data/overlay.json; afterwards the admin page owns it. */
-  overlaySeeded() { return this.getValue<boolean>('overlay.seeded') === true; }
+  async overlaySeeded() { return (await this.getValue<boolean>('overlay.seeded')) === true; }
 
-  seedOverlay(entries: OverlayInput[], revision: number) {
-    const insert = this.db.prepare(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-    const at = new Date().toISOString();
-    this.db.transaction(() => {
-      this.db.exec('DELETE FROM overlay');
-      entries.forEach((e, i) => insert.run(e.label, sightingKey(e.label), e.model ?? null, e.local ? 1 : 0,
-        JSON.stringify(e.systems ?? []), e.note ?? null, i, at));
-      this.setValue('overlay.revision', revision);
-      this.setValue('overlay.seeded', true);
-    })();
+  async seedOverlay(entries: OverlayInput[], revision: number) {
+    const at = new Date();
+    await this.db.transaction(async tx => {
+      await tx.query('DELETE FROM overlay');
+      for (const [i, e] of entries.entries()) {
+        await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [e.label, sightingKey(e.label), e.model ?? null, !!e.local, JSON.stringify(e.systems ?? []), e.note ?? null, i, at]);
+      }
+      await setValueIn(tx, 'overlay.revision', revision);
+      await setValueIn(tx, 'overlay.seeded', true);
+    });
   }
 
-  overlayRevision() { return this.getValue<number>('overlay.revision') ?? 0; }
+  async overlayRevision() { return (await this.getValue<number>('overlay.revision')) ?? 0; }
 
-  listOverlay(): OverlayEntry[] {
-    return (this.db.prepare('SELECT * FROM overlay ORDER BY position, id').all() as Record<string, unknown>[]).map(r => ({
-      id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === 1,
-      systems: JSON.parse(r.systems as string), note: (r.note as string | null) ?? null, updatedAt: r.updated_at as string,
+  async listOverlay(): Promise<OverlayEntry[]> {
+    return (await this.db.query('SELECT * FROM overlay ORDER BY position, id')).rows.map(r => ({
+      id: r.id as number, label: r.label as string, model: (r.model as string | null) ?? null, local: r.local === true,
+      systems: r.systems as string[], note: (r.note as string | null) ?? null, updatedAt: iso(r.updated_at)!,
     }));
   }
 
-  getOverlay(id: number) { return this.listOverlay().find(e => e.id === id) ?? null; }
+  async getOverlay(id: number) { return (await this.listOverlay()).find(e => e.id === id) ?? null; }
 
   /** Insert or update one entry (by id) and bump the revision. Throws on a duplicate label. */
-  saveOverlay(input: OverlayInput, id?: number): OverlayEntry {
-    const at = new Date().toISOString();
+  async saveOverlay(input: OverlayInput, id?: number): Promise<OverlayEntry> {
     const key = sightingKey(input.label);
-    const clash = this.db.prepare('SELECT id FROM overlay WHERE label_key = ?').get(key) as { id: number } | undefined;
-    if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
-    const args = [input.label, key, input.model, input.local ? 1 : 0, JSON.stringify(input.systems), input.note, at] as const;
-    let rowId = id;
-    this.db.transaction(() => {
+    const rowId = await this.db.transaction(async tx => {
+      const clash = (await tx.query<{ id: number }>('SELECT id FROM overlay WHERE label_key = $1', [key])).rows[0];
+      if (clash && clash.id !== id) throw new Error(`duplicate label: ${input.label}`);
+      const args = [input.label, key, input.model, input.local, JSON.stringify(input.systems), input.note, new Date()];
+      let rid = id;
       if (id === undefined) {
-        const position = ((this.db.prepare('SELECT MAX(position) AS p FROM overlay').get() as { p: number | null }).p ?? -1) + 1;
-        rowId = Number(this.db.prepare(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, position)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...args, position).lastInsertRowid);
+        const position = ((await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1) + 1;
+        rid = (await tx.query<{ id: number }>(`INSERT INTO overlay (label, label_key, model, local, systems, note, updated_at, position)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, [...args, position])).rows[0].id;
       } else {
-        this.db.prepare(`UPDATE overlay SET label = ?, label_key = ?, model = ?, local = ?, systems = ?, note = ?, updated_at = ?
-          WHERE id = ?`).run(...args, id);
+        await tx.query(`UPDATE overlay SET label = $1, label_key = $2, model = $3, local = $4, systems = $5, note = $6, updated_at = $7
+          WHERE id = $8`, [...args, id]);
       }
-      this.setValue('overlay.revision', this.overlayRevision() + 1);
-    })();
-    return this.getOverlay(rowId!)!;
+      await bumpRevision(tx);
+      return rid!;
+    });
+    return (await this.getOverlay(rowId))!;
   }
 
-  deleteOverlay(id: number) {
-    const changes = this.db.prepare('DELETE FROM overlay WHERE id = ?').run(id).changes;
-    if (changes) this.setValue('overlay.revision', this.overlayRevision() + 1);
-    return changes > 0;
+  async deleteOverlay(id: number) {
+    return this.db.transaction(async tx => {
+      const r = await tx.query('DELETE FROM overlay WHERE id = $1', [id]);
+      if (r.rowCount) await bumpRevision(tx);
+      return r.rowCount > 0;
+    });
   }
 
-  getValue<T>(key: string): T | null {
-    const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined;
-    return row ? JSON.parse(row.value) as T : null;
+  async getValue<T>(key: string): Promise<T | null> {
+    const row = (await this.db.query<{ value: T }>('SELECT value FROM kv WHERE key = $1', [key])).rows[0];
+    return row ? row.value : null;
   }
 
-  setValue(key: string, value: unknown) {
-    this.db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-      .run(key, JSON.stringify(value));
-  }
+  async setValue(key: string, value: unknown) { await setValueIn(this.db, key, value); }
 
-  close() { this.db.close(); }
+  async close() { await this.db.close(); }
+}
+
+async function setValueIn(db: Db, key: string, value: unknown) {
+  await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
+}
+
+async function bumpRevision(db: Db) {
+  const current = (await db.query<{ value: number }>('SELECT value FROM kv WHERE key = $1 FOR UPDATE', ['overlay.revision'])).rows[0]?.value ?? 0;
+  await setValueIn(db, 'overlay.revision', Number(current) + 1);
 }
 
 function rowToSighting(row: Record<string, unknown>): Sighting {
   return {
     key: row.key as string,
-    names: JSON.parse(row.names as string),
-    titles: JSON.parse(row.titles as string),
-    versions: JSON.parse(row.versions as string),
-    userAgents: JSON.parse(row.user_agents as string),
-    sources: JSON.parse(row.sources as string),
-    firstSeen: row.first_seen as string,
-    lastSeen: row.last_seen as string,
+    names: row.names as string[], titles: row.titles as string[], versions: row.versions as string[],
+    userAgents: row.user_agents as string[], sources: row.sources as SightingSource[],
+    firstSeen: iso(row.first_seen)!, lastSeen: iso(row.last_seen)!,
     count: row.count as number,
     status: row.status as SightingStatus,
     system: (row.system as string | null) ?? null,
     note: (row.note as string | null) ?? null,
-    reviewedAt: (row.reviewed_at as string | null) ?? null,
-    automatic: row.automatic === undefined ? true : row.automatic === 1,
-    proposal: typeof row.proposal === 'string' ? JSON.parse(row.proposal) : null,
+    reviewedAt: iso(row.reviewed_at),
+    automatic: row.automatic !== false,
+    proposal: (row.proposal as ProposalOutcome | null) ?? null,
   };
 }
 

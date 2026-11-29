@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Follower } from '../src/follow.js';
 import { createApp } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
 
 const baseTablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
@@ -59,9 +60,9 @@ before(async () => {
 });
 after(() => fake.close());
 
-function setup() {
+async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'follow-'));
-  const store = new Store(':memory:');
+  const store = await Store.open(await pgliteDb());
   const runtimeTablePath = join(dir, 'runtime.json');
   let changed = 0;
   const follower = new Follower({ store, baseUrl: fakeBase, baseTablePath, runtimeTablePath, onTableChanged: () => { changed += 1; } });
@@ -70,7 +71,7 @@ function setup() {
 }
 
 test('bootstrap snapshots the scheme, writes the runtime table and registers', async () => {
-  const { follower, table } = setup();
+  const { follower, table } = await setup();
   await follower.tick();
   const t = table();
   assert.deepEqual(t.systems.map((s: { slug: string }) => s.slug), ['cursor']);
@@ -79,59 +80,59 @@ test('bootstrap snapshots the scheme, writes the runtime table and registers', a
   assert.ok(t.models.length > 1000, 'models come from the committed table');
   assert.ok(t.clients.length > 0, 'client rules come from the committed table');
   assert.deepEqual(reports.at(-1), { log: 'log-1', through: 10, label: 'provenance-mcp', schemes: ['generative-systems'] });
-  assert.equal(follower.status().through, 10);
+  assert.equal((await follower.status()).through, 10);
 });
 
 test('a new system flows into the table; an idle tick is a heartbeat', async () => {
-  const { follower, table, changes: tableChanges } = setup();
+  const { follower, table, changes: tableChanges } = await setup();
   await follower.tick();
   state.version = 11; state.terms.push(term('s-nova', 'nova', 'Nova', 1, ['p-cursor']));
   changes.push({ n: 11, kind: 'added', terms: ['s-nova'] });
   await follower.tick();
   assert.deepEqual(table().systems.map((s: { slug: string }) => s.slug), ['cursor', 'nova']);
-  assert.equal(follower.status().through, 11);
+  assert.equal((await follower.status()).through, 11);
   const before = tableChanges();
   state.version = 12;
   await follower.tick();
-  assert.equal(follower.status().through, 12);
+  assert.equal((await follower.status()).through, 12);
   assert.equal(tableChanges(), before, 'no rewrite when nothing in the scheme changed');
   assert.equal(reports.at(-1)?.through, 12);
 });
 
 test('a replaced database resnapshots and reports reset', async () => {
-  const { follower } = setup();
+  const { follower } = await setup();
   await follower.tick();
   state.log = 'log-2'; state.version = 3;
   await follower.tick();
-  assert.deepEqual([follower.status().log, follower.status().through], ['log-2', 3]);
+  assert.deepEqual([(await follower.status()).log, (await follower.status()).through], ['log-2', 3]);
   assert.equal(reports.at(-1)?.reset, true);
 });
 
 test('a system slug change is held, then resolved by the owner', async () => {
-  const { follower, table } = setup();
+  const { follower, table } = await setup();
   await follower.tick();
   state.version = 11; state.terms[1] = { ...state.terms[1], slug: 'cursor-ide' };
   changes.push({ n: 11, kind: 'slugged', terms: ['s-cursor'] });
   await follower.tick();
-  const held = follower.status();
+  const held = (await follower.status());
   assert.deepEqual([held.through, held.blocked?.code, held.blocked?.at], [10, 'slug-change', 11]);
   assert.equal((reports.at(-1)?.blocked as { code: string }).code, 'slug-change');
   assert.equal(table().systems[0].slug, 'cursor', 'held changes are not applied');
   await follower.resolveHold();
-  assert.deepEqual([follower.status().through, follower.status().blocked], [11, null]);
+  assert.deepEqual([(await follower.status()).through, (await follower.status()).blocked], [11, null]);
   assert.equal(table().systems[0].slug, 'cursor-ide');
   assert.equal(reports.at(-1)?.blocked, undefined);
 });
 
 test('terminology-mcp down: the error is kept, nothing throws', async () => {
-  const { follower } = setup();
+  const { follower } = await setup();
   down = true;
   await follower.tick();
-  assert.match(String(follower.status().lastError), /503/);
+  assert.match(String((await follower.status()).lastError), /503/);
 });
 
 test('proposal fast path: the new system is in the table and the sighting identifies it at once', async () => {
-  const { store, follower, runtimeTablePath } = setup();
+  const { store, follower, runtimeTablePath } = await setup();
   await follower.tick();
   const app = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, terminologyUrl: fakeBase, follower });
   await new Promise<void>(r => app.listen(0, '127.0.0.1', r));
@@ -141,7 +142,7 @@ test('proposal fast path: the new system is in the table and the sighting identi
   await post('/api/sightings/nova-agent-cli/review', { status: 'newSystem' });
   const res = await post('/api/sightings/nova-agent-cli/propose', { label: 'Nova Agent', provider: 'cursor', slug: 'nova-agent' });
   assert.equal(res.status, 200);
-  const s = store.getSighting('nova-agent-cli');
+  const s = (await store.getSighting('nova-agent-cli'));
   assert.deepEqual([s?.status, s?.system], ['altLabel', 'nova-agent']);
   const stamped = await (await post('/api/stamp', { app: 't', creditWorthy: true, frame: { clientInfo: { name: 'nova-agent-cli' } } })).json() as
     { client: { system: string; via: string }; provenance: { contributors: unknown[] } };
@@ -151,12 +152,12 @@ test('proposal fast path: the new system is in the table and the sighting identi
 });
 
 test('a snapshot stored without sets is replaced on the next tick', async () => {
-  const { store, follower, table } = setup();
+  const { store, follower, table } = await setup();
   await follower.tick();
-  const snap = store.getValue<Record<string, unknown>>('follow.snapshot')!;
+  const snap = (await store.getValue<Record<string, unknown>>('follow.snapshot'))!;
   delete snap.sets;
-  store.setValue('follow.snapshot', snap);
-  follower.rebuildTable();
+  await store.setValue('follow.snapshot', snap);
+  await follower.rebuildTable();
   assert.deepEqual(table().systems[0].sets, []);
   await follower.tick();
   assert.deepEqual(table().systems[0].sets, ['agent-harnesses']);

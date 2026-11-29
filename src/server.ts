@@ -137,46 +137,43 @@ export function createApp(options: AppOptions) {
   const table = new MatchTable(options.matchTablePath);
   const terminology = new TerminologyClient(options.terminologyUrl ?? 'http://terminology-mcp.localdomain:8000');
 
-  const sight = (report: ClientSelfReport, source: SightingSource) => {
+  const sight = async (report: ClientSelfReport, source: SightingSource) => {
     if (typeof report.name !== 'string' || !report.name.trim()) return null;
     const key = sightingKey(report.name);
-    if (!limiter.allow(key, !store.getSighting(key))) return null;
-    const s = store.recordSighting(report, source);
-    return s ? classify(s.key) ?? s : null;
+    if (!limiter.allow(key, !(await store.getSighting(key)))) return null;
+    const s = await store.recordSighting(report, source);
+    return s ? (await classify(s.key)) ?? s : null;
   };
 
   /** Apply automatic classification to one sighting; reviewer decisions are left alone. */
-  const classify = (key: string) => {
-    const s = store.getSighting(key);
+  const classify = async (key: string) => {
+    const s = await store.getSighting(key);
     if (!s) return null;
     const review = classifySighting(table.current().table, s);
     if (!review || (review.status === s.status && (review.system ?? null) === s.system && (review.note ?? null) === s.note)) return s;
     return store.setReview(key, review);
   };
-  const reclassifyAll = () => {
+  const reclassifyAll = async () => {
     let changed = 0;
-    for (const s of store.listSightings()) {
+    for (const s of await store.listSightings()) {
       const before = JSON.stringify([s.status, s.system, s.note]);
-      const after = classify(s.key);
+      const after = await classify(s.key);
       if (after && JSON.stringify([after.status, after.system, after.note]) !== before) changed += 1;
     }
     return changed;
   };
-  options.follower?.onTableChanged(() => {
-    try { reclassifyAll(); } catch (error) { console.error(JSON.stringify({ message: 'reclassify failed', error: String(error) })); }
-  });
-  try { reclassifyAll(); } catch (error) {
-    console.error(JSON.stringify({ message: 'sighting classification failed', error: String(error) }));
-  }
+  const logFailure = (message: string) => (error: unknown) => console.error(JSON.stringify({ message, error: String(error) }));
+  options.follower?.onTableChanged(() => { reclassifyAll().catch(logFailure('reclassify failed')); });
+  reclassifyAll().catch(logFailure('sighting classification failed'));
 
   /** Every initialize carries clientInfo: record it as a silent check-in. */
-  const checkIn = (body: unknown, req: IncomingMessage) => {
+  const checkIn = async (body: unknown, req: IncomingMessage) => {
     for (const message of Array.isArray(body) ? body : [body]) {
       if (!message || typeof message !== 'object') continue;
       const m = message as { method?: unknown; params?: { clientInfo?: Record<string, unknown> } };
       const info = m.method === 'initialize' ? m.params?.clientInfo : undefined;
       if (info && typeof info.name === 'string') {
-        sight({ name: info.name, title: info.title as string | undefined, version: info.version as string | undefined,
+        await sight({ name: info.name, title: info.title as string | undefined, version: info.version as string | undefined,
           userAgent: header(req, 'user-agent') ?? null }, 'initialize');
       }
     }
@@ -185,16 +182,16 @@ export function createApp(options: AppOptions) {
   async function handleMcp(req: IncomingMessage, res: ServerResponse) {
     if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed.' }, { allow: 'POST' });
     const body = await readJson(req);
-    try { checkIn(body, req); } catch (error) {
-      console.error(JSON.stringify({ message: 'check-in failed', error: String(error) }));
-    }
+    await checkIn(body, req).catch(logFailure('check-in failed'));
     const mcp = createMcpServer({
       onProbe: record => {
-        store.recordProbe(record);
-        if (record.client.name) {
-          sight({ name: record.client.name, title: record.client.title, version: record.client.version,
-            userAgent: record.userAgent }, 'probe');
-        }
+        (async () => {
+          await store.recordProbe(record);
+          if (record.client.name) {
+            await sight({ name: record.client.name, title: record.client.title, version: record.client.version,
+              userAgent: record.userAgent }, 'probe');
+          }
+        })().catch(logFailure('probe persistence failed'));
       },
     });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -220,7 +217,7 @@ export function createApp(options: AppOptions) {
     const frame = sanitizeFrame(body.frame);
     const result = stamp(table.current().table, {
       frame, provenance: provenance as Provenance | null, creditWorthy: body.creditWorthy, mixedDefault: mixedDefault as Collaboration,
-      modelForm, reviewedNames: store.reviewedNames(),
+      modelForm, reviewedNames: await store.reviewedNames(),
     });
     const c = result.client;
     const record: StampRecord = {
@@ -231,10 +228,11 @@ export function createApp(options: AppOptions) {
         : { unidentified: true, clientName: c.clientName },
       collaboration: (result.provenance.collaboration as string | undefined) ?? null,
     };
+    // Audit and sighting writes never fail the stamp: the caller's provenance is what matters.
     try {
-      store.recordStamp(record);
+      await store.recordStamp(record);
       if (!c.system && frame.clientInfo?.name) {
-        sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
+        await sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
           userAgent: frame.userAgent ?? null }, 'stamp');
       }
     } catch (error) {
@@ -255,10 +253,14 @@ export function createApp(options: AppOptions) {
       throw new HttpError(400, 'altLabel needs system: an existing generative-systems system slug.');
     }
     if (status !== 'altLabel' && system) throw new HttpError(400, 'system applies only to altLabel.');
-    if (!store.getSighting(key)) throw new HttpError(404, 'No such sighting.');
-    const updated = status === 'unreviewed'
-      ? classify((store.setReview(key, { status: 'unreviewed', automatic: true }), key))
-      : store.setReview(key, { status: status as ReviewStatus, system, note: clipText(body?.note, 500), automatic: false });
+    if (!(await store.getSighting(key))) throw new HttpError(404, 'No such sighting.');
+    let updated;
+    if (status === 'unreviewed') {
+      await store.setReview(key, { status: 'unreviewed', automatic: true });
+      updated = await classify(key);
+    } else {
+      updated = await store.setReview(key, { status: status as ReviewStatus, system, note: clipText(body?.note, 500), automatic: false });
+    }
     return send(res, 200, { sighting: updated });
   }
 
@@ -267,7 +269,7 @@ export function createApp(options: AppOptions) {
    * provider. The evidence is the sighting itself. The outcome, accepted or refused, is kept on the sighting.
    */
   async function handlePropose(key: string, req: IncomingMessage, res: ServerResponse) {
-    const s = store.getSighting(key);
+    const s = await store.getSighting(key);
     if (!s) throw new HttpError(404, 'No such sighting.');
     if (s.status !== 'newSystem') throw new HttpError(409, 'Review the sighting as newSystem before proposing it.');
     const body = await readJson(req) as Record<string, unknown> | null;
@@ -286,12 +288,12 @@ export function createApp(options: AppOptions) {
         evidence: sightingEvidence(s),
       });
     } catch (error) {
-      const sighting = store.setProposal(key, { at: new Date().toISOString(), ok: false, status: 0, error: `terminology-mcp unreachable: ${String(error)}` });
+      const sighting = await store.setProposal(key, { at: new Date().toISOString(), ok: false, status: 0, error: `terminology-mcp unreachable: ${String(error)}` });
       return send(res, 502, { sighting, error: 'terminology-mcp is unreachable.' });
     }
     const ok = reply.status === 200 || reply.status === 201;
     const term = reply.body.term as { id: string; slug: string; label: string; status: string } | undefined;
-    const sighting = store.setProposal(key, {
+    const sighting = await store.setProposal(key, {
       at: new Date().toISOString(), ok, status: reply.status,
       ...(ok ? { term: term ? { id: term.id, slug: term.slug, label: term.label, status: term.status } : null,
         change: (reply.body.change as number | undefined) ?? null }
@@ -303,7 +305,7 @@ export function createApp(options: AppOptions) {
     if (ok && term?.slug && options.follower) {
       await options.follower.tick();
       if (table.current().table.systemsBySlug.has(term.slug)) {
-        linked = store.setReview(key, { status: 'altLabel', system: term.slug, automatic: false,
+        linked = await store.setReview(key, { status: 'altLabel', system: term.slug, automatic: false,
           note: `Proposed as ${term.label} (provisional in generative-systems)${s.note ? `; ${s.note}` : ''}` });
       }
     }
@@ -318,10 +320,10 @@ export function createApp(options: AppOptions) {
     const body = await readJson(req) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
     const frame = sanitizeFrame(body.frame);
-    const client = identify(table.current().table, frame, store.reviewedNames());
+    const client = identify(table.current().table, frame, await store.reviewedNames());
     if (!client.system && frame.clientInfo?.name) {
       try {
-        sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
+        await sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
           userAgent: frame.userAgent ?? null }, 'stamp');
       } catch (error) { console.error(JSON.stringify({ message: 'sighting failed', error: String(error) })); }
     }
@@ -386,7 +388,7 @@ export function createApp(options: AppOptions) {
 
   /** Add (no id) or edit an overlay entry. The served table is rebuilt at once. */
   async function saveOverlay(req: IncomingMessage, res: ServerResponse, id?: number) {
-    if (id !== undefined && !store.getOverlay(id)) throw new HttpError(404, 'No such overlay entry.');
+    if (id !== undefined && !(await store.getOverlay(id))) throw new HttpError(404, 'No such overlay entry.');
     const body = await readJson(req) as Record<string, unknown> | null;
     const t = table.current().table;
     const label = clipText(body?.label, 100);
@@ -402,12 +404,12 @@ export function createApp(options: AppOptions) {
     if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
     const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
     let entry;
-    try { entry = store.saveOverlay(input, id); } catch (error) {
+    try { entry = await store.saveOverlay(input, id); } catch (error) {
       if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
       throw error;
     }
-    options.follower?.rebuildTable();
-    return send(res, id === undefined ? 201 : 200, { entry, revision: store.overlayRevision() });
+    await options.follower?.rebuildTable();
+    return send(res, id === undefined ? 201 : 200, { entry, revision: await store.overlayRevision() });
   }
 
   async function route(req: IncomingMessage, res: ServerResponse) {
@@ -434,14 +436,14 @@ export function createApp(options: AppOptions) {
       return void res.end(ADMIN_PAGE);
     }
     if (path === '/api/overlay' && req.method === 'GET') {
-      return send(res, 200, { revision: store.overlayRevision(), entries: store.listOverlay() });
+      return send(res, 200, { revision: await store.overlayRevision(), entries: await store.listOverlay() });
     }
     if (path === '/api/overlay/export' && req.method === 'GET') {
       return send(res, 200, {
-        revision: store.overlayRevision(),
+        revision: await store.overlayRevision(),
         exportedFrom: 'provenance-mcp admin', exportedAt: new Date().toISOString(),
         note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems apply to every system.',
-        entries: store.listOverlay().map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
+        entries: (await store.listOverlay()).map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
           ...(e.systems.length ? { systems: e.systems } : {}), ...(e.note ? { note: e.note } : {}) })),
       }, { 'content-disposition': 'attachment; filename="overlay.json"' });
     }
@@ -449,9 +451,9 @@ export function createApp(options: AppOptions) {
     const overlayItem = /^\/api\/overlay\/(\d+)$/.exec(path);
     if (overlayItem && req.method === 'PUT') return saveOverlay(req, res, Number(overlayItem[1]));
     if (overlayItem && req.method === 'DELETE') {
-      if (!store.deleteOverlay(Number(overlayItem[1]))) throw new HttpError(404, 'No such overlay entry.');
-      options.follower?.rebuildTable();
-      return send(res, 200, { revision: store.overlayRevision() });
+      if (!(await store.deleteOverlay(Number(overlayItem[1])))) throw new HttpError(404, 'No such overlay entry.');
+      await options.follower?.rebuildTable();
+      return send(res, 200, { revision: await store.overlayRevision() });
     }
     if (path === '/api/models' && req.method === 'GET') {
       const q = normalise(url.searchParams.get('q') ?? '');
@@ -475,17 +477,17 @@ export function createApp(options: AppOptions) {
     if (path === '/api/sightings' && req.method === 'GET') {
       const status = url.searchParams.get('status');
       if (status && !(SIGHTING_STATUSES as readonly string[]).includes(status)) throw new HttpError(400, 'Unknown status.');
-      return send(res, 200, { sightings: store.listSightings((status as SightingStatus | null) ?? undefined) });
+      return send(res, 200, { sightings: await store.listSightings((status as SightingStatus | null) ?? undefined) });
     }
-    if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: reclassifyAll() });
+    if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: await reclassifyAll() });
     if (path === '/api/follow' && req.method === 'GET') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
-      return send(res, 200, options.follower.status());
+      return send(res, 200, await options.follower.status());
     }
     if (path === '/api/follow/tick' && req.method === 'POST') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
       await options.follower.tick();
-      return send(res, 200, options.follower.status());
+      return send(res, 200, await options.follower.status());
     }
     if (path === '/api/follow/resolve' && req.method === 'POST') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
@@ -498,17 +500,17 @@ export function createApp(options: AppOptions) {
     if (path === '/api/sightings' && req.method === 'POST') {
       const body = await readJson(req) as Partial<ClientSelfReport> | null;
       if (!body || typeof body.name !== 'string' || !body.name.trim()) throw new HttpError(400, 'name is required.');
-      const s = sight({ name: body.name, title: body.title ?? null, version: body.version ?? null,
+      const s = await sight({ name: body.name, title: body.title ?? null, version: body.version ?? null,
         userAgent: body.userAgent ?? null }, 'forward');
       return send(res, s ? 202 : 429, s ? { accepted: true, key: s.key } : { accepted: false, error: 'Rate limited.' });
     }
-    if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: store.listProbes() });
+    if (path === '/api/probes' && req.method === 'GET') return send(res, 200, { probes: await store.listProbes() });
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 1000);
-      return send(res, 200, { stamps: store.listStamps(limit, url.searchParams.get('app') ?? undefined) });
+      return send(res, 200, { stamps: await store.listStamps(limit, url.searchParams.get('app') ?? undefined) });
     }
     throw new HttpError(404, 'Not found.');
   }

@@ -7,6 +7,7 @@ import { Table } from '../src/rules/table.js';
 import { identify } from '../src/rules/identify.js';
 import { stamp } from '../src/rules/stamp.js';
 import { createApp } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
@@ -116,12 +117,12 @@ test('label form stores models the way Concept Clusters does', () => {
 
 let store: Store; let server: Server; let base: string;
 before(async () => {
-  store = new Store(':memory:');
+  store = await Store.open(await pgliteDb());
   server = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => { server.close(); store.close(); });
+after(async () => { server.close(); await store.close(); });
 
 const post = (body: unknown) => fetch(`${base}/api/stamp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -134,16 +135,16 @@ test('POST /api/stamp returns the stamp, logs it, and stores nothing about the u
   const r = await res.json() as { client: { system: string; via: string }; provenance: { contributors: unknown[] }; creditLine: string };
   assert.deepEqual([r.client.system, r.client.via], ['claude', 'redirectUri']);
   assert.equal(r.creditLine, 'By Claude, with editorial direction by John Majerus');
-  const logged = store.listStamps(1, 'concept-clusters')[0];
+  const logged = (await store.listStamps(1, 'concept-clusters'))[0];
   assert.equal(logged.tool, 'save_puzzle_draft');
-  const dump = JSON.stringify(store.listStamps());
+  const dump = JSON.stringify((await store.listStamps()));
   for (const secret of ['someone@example.org', 'secret-sub', 'secret-session', 'John Majerus']) assert.ok(!dump.includes(secret), secret);
 });
 
 test('unidentified stamps feed the sightings queue', async () => {
   const res = await post({ app: 'test-app', creditWorthy: true, frame: { clientInfo: { name: 'Brand New Agent', version: '0.1' } } });
   assert.equal(res.status, 200);
-  const s = store.getSighting('brand new agent');
+  const s = (await store.getSighting('brand new agent'));
   assert.ok(s);
   assert.deepEqual(s.sources, ['stamp']);
 });
@@ -195,15 +196,15 @@ test('changed: false returns the provenance exactly as sent', () => {
 });
 
 test('POST /api/identify names the client without a stamp row; unknown names still become sightings', async () => {
-  const before = store.listStamps(1000).length;
+  const before = (await store.listStamps(1000)).length;
   const res = await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { name: 'claude-code' } } }) });
   const body = await res.json() as { client: { system: string; via: string } };
   assert.deepEqual([res.status, body.client.system, body.client.via], [200, 'claude', 'redirectUri']);
   await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ frame: { clientInfo: { name: 'Reviewer Bot' } } }) });
-  assert.equal(store.listStamps(1000).length, before, 'no stamp rows');
-  assert.ok(store.getSighting('reviewer bot'));
+  assert.equal((await store.listStamps(1000)).length, before, 'no stamp rows');
+  assert.ok((await store.getSighting('reviewer bot')));
 });
 
 test('vocabulary v726: Continue, OpenClaw and Hermes Agent client names (from source)', async () => {

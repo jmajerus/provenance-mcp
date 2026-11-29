@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
 import { SightingLimiter, Store } from '../src/store.js';
 import { PER_REQUEST_CLIENT_INFO, describeAccessAssertion } from '../src/mcp.js';
 
@@ -15,12 +16,12 @@ let server: Server;
 let base: string;
 
 before(async () => {
-  store = new Store(':memory:');
+  store = await Store.open(await pgliteDb());
   server = createApp({ store, access: { lanHosts: [] }, matchTablePath: tablePath });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => { server.close(); store.close(); });
+after(async () => { server.close(); await store.close(); });
 
 async function connect(name: string, version = '1.2.3') {
   const client = new Client({ name, version });
@@ -31,7 +32,7 @@ async function connect(name: string, version = '1.2.3') {
 test('initialize is recorded as a silent check-in', async () => {
   const client = await connect('Test Client', '9.9');
   await client.close();
-  const s = store.getSighting('test client');
+  const s = (await store.getSighting('test client'));
   assert.ok(s);
   assert.deepEqual(s.names, ['Test Client']);
   assert.deepEqual(s.versions, ['9.9']);
@@ -58,9 +59,9 @@ test('probe returns the frame and records per-request clientInfo', async () => {
   assert.equal(probe.label, 'harness');
   assert.deepEqual(probe.client, { name: 'Probe Host', title: null, version: '2.0' });
   assert.deepEqual(probe.metaKeys, [PER_REQUEST_CLIENT_INFO, 'vendor.conversationId']);
-  const stored = store.listProbes(1)[0];
+  const stored = (await store.listProbes(1))[0];
   assert.equal(stored.label, 'harness');
-  const s = store.getSighting('probe host');
+  const s = (await store.getSighting('probe host'));
   assert.ok(s);
   assert.deepEqual(s.sources, ['probe']);
 });
@@ -69,7 +70,7 @@ test('stored records carry no user, session or request values', async () => {
   const client = await connect('privacy-check');
   await client.callTool({ name: 'probe_mcp_client', arguments: {}, _meta: { 'vendor.conversationId': 'secret-conv' } });
   await client.close();
-  const dump = JSON.stringify([store.listProbes(), store.listSightings()]);
+  const dump = JSON.stringify([(await store.listProbes()), (await store.listSightings())]);
   assert.ok(!dump.includes('secret-conv'), 'metadata values must not be stored, only keys');
   assert.ok(!/session|subject|email|127\.0\.0\.1/i.test(dump));
 });
@@ -81,7 +82,7 @@ test('forwarded sightings are accepted and merged by normalised name', async () 
     });
     assert.equal(res.status, 202);
   }
-  const s = store.getSighting('forward tool');
+  const s = (await store.getSighting('forward tool'));
   assert.ok(s);
   assert.equal(s.count, 2);
   assert.deepEqual(s.names, ['Forward Tool', 'forward TOOL']);

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
 import { Follower } from '../src/follow.js';
 
@@ -16,16 +17,16 @@ const seed = JSON.parse(readFileSync(fileURLToPath(new URL('../data/overlay.json
 let store: Store; let server: Server; let base: string; let runtimeTablePath: string;
 
 before(async () => {
-  store = new Store(':memory:');
-  store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null })), seed.revision);
+  store = await Store.open(await pgliteDb());
+  await store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null })), seed.revision);
   runtimeTablePath = join(mkdtempSync(join(tmpdir(), 'admin-')), 'runtime.json');
   const follower = new Follower({ store, baseUrl: 'http://127.0.0.1:1', baseTablePath, runtimeTablePath });
-  follower.start(false);
+  await follower.start(false);
   server = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower });
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => { server.close(); store.close(); });
+after(async () => { server.close(); await store.close(); });
 
 const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
   fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });

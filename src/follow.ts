@@ -75,34 +75,34 @@ export class Follower {
    */
   async resolveHold() {
     const snap = await this.snapshot();
-    this.opts.store.setValue('follow.snapshot', snap);
-    const status: FollowStatus = { ...this.status(), log: snap.log, through: snap.version, blocked: null,
+    await this.opts.store.setValue('follow.snapshot', snap);
+    const status: FollowStatus = { ...(await this.status()), log: snap.log, through: snap.version, blocked: null,
       lastTick: new Date().toISOString(), lastError: null };
-    this.opts.store.setValue('follow.status', status);
-    this.rebuildTable();
+    await this.opts.store.setValue('follow.status', status);
+    await this.rebuildTable();
     await this.report(status);
     return status;
   }
 
-  status(): FollowStatus {
-    return this.opts.store.getValue<FollowStatus>('follow.status')
+  async status(): Promise<FollowStatus> {
+    return (await this.opts.store.getValue<FollowStatus>('follow.status'))
       ?? { log: null, through: null, lastTick: null, lastError: null, blocked: null };
   }
 
   /** Write the runtime table from the committed base plus the stored snapshot (or the base alone). */
-  rebuildTable() {
+  async rebuildTable() {
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
-    const snapshot = this.opts.store.getValue<Snapshot>('follow.snapshot');
+    const snapshot = await this.opts.store.getValue<Snapshot>('follow.snapshot');
     let table: MatchTable = snapshot
       ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
           sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
       : base;
     // The model overlay is owned by the admin page once seeded: it replaces the committed table's overlay.
-    if (this.opts.store.overlaySeeded()) {
+    if (await this.opts.store.overlaySeeded()) {
       table = { ...table,
-        overlay: this.opts.store.listOverlay().map(e => ({ label: e.label, model: e.model,
+        overlay: (await this.opts.store.listOverlay()).map(e => ({ label: e.label, model: e.model,
           ...(e.local ? { local: true } : {}), ...(e.systems.length ? { systems: e.systems } : {}) })),
-        sources: { ...table.sources, overlay: { revision: this.opts.store.overlayRevision(), source: 'service' } } };
+        sources: { ...table.sources, overlay: { revision: await this.opts.store.overlayRevision(), source: 'service' } } };
     }
     const text = JSON.stringify(table, null, 1) + '\n';
     if (existsSync(this.opts.runtimeTablePath) && readFileSync(this.opts.runtimeTablePath, 'utf8') === text) return false;
@@ -145,7 +145,7 @@ export class Follower {
 
   private async doTick() {
     const store = this.opts.store;
-    let status = this.status();
+    let status = await this.status();
     try {
       let reset = false;
       let changes: Change[] = [];
@@ -157,37 +157,38 @@ export class Follower {
         else changes = (reply.changes as Change[]) ?? [];
       }
       // A snapshot stored by an older release may lack fields the table now carries (e.g. sets): take a new one.
-      const stale = !!status.log && !Array.isArray(store.getValue<Snapshot>('follow.snapshot')?.sets);
+      const stale = !!status.log && !Array.isArray((await store.getValue<Snapshot>('follow.snapshot'))?.sets);
       if (!status.log || reset || stale) {
         const snap = await this.snapshot();
-        store.setValue('follow.snapshot', snap);
+        await store.setValue('follow.snapshot', snap);
         status = { ...status, log: snap.log, through: snap.version, blocked: null };
-        this.rebuildTable();
+        await this.rebuildTable();
       } else if (changes.length) {
-        const previous = store.getValue<Snapshot>('follow.snapshot');
+        const previous = await store.getValue<Snapshot>('follow.snapshot');
         const hold = changes.map(c => holdFor(c, previous)).find(Boolean) ?? null;
         if (hold) {
           status = { ...status, through: hold.at - 1, blocked: hold };
         } else {
           const snap = await this.snapshot();
-          store.setValue('follow.snapshot', snap);
+          await store.setValue('follow.snapshot', snap);
           status = { ...status, through: snap.version, blocked: null };
-          this.rebuildTable();
+          await this.rebuildTable();
         }
       } else if (head && !status.blocked) {
         status = { ...status, through: head.version };
       }
       status = { ...status, lastTick: new Date().toISOString(), lastError: null };
-      store.setValue('follow.status', status);
+      await store.setValue('follow.status', status);
       await this.report(status, reset);
     } catch (error) {
-      store.setValue('follow.status', { ...status, lastTick: new Date().toISOString(), lastError: String(error) });
+      await store.setValue('follow.status', { ...status, lastTick: new Date().toISOString(), lastError: String(error) })
+        .catch(e => console.error(JSON.stringify({ message: 'follow status write failed', error: String(e) })));
     }
   }
 
   /** Rebuild the table and, unless following is off, start ticking. */
-  start(follow = true) {
-    this.rebuildTable();
+  async start(follow = true) {
+    await this.rebuildTable();
     if (!follow) return;
     void this.tick();
     this.timer = setInterval(() => void this.tick(), this.opts.intervalMs ?? 5 * 60 * 1000);

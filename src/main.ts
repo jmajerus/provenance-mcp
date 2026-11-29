@@ -1,37 +1,54 @@
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { requestAccessConfig } from './access.js';
 import { createApp } from './server.js';
 import { Store } from './store.js';
+import { pgDb } from './db.js';
 import { Follower } from './follow.js';
-import { dirname, join } from 'node:path';
+import { importSqlite } from './import-sqlite.js';
 
 const env = process.env;
 const port = Number(env.PORT ?? 8010);
 const host = env.HOST ?? '127.0.0.1';
 const lanHosts = (env.PROVENANCE_LAN_HOSTS ?? 'provenance-mcp.localdomain').split(',').map(s => s.trim()).filter(Boolean);
-const store = new Store(env.PROVENANCE_DB ?? 'provenance.sqlite');
-const baseTablePath = env.PROVENANCE_MATCH_TABLE
-  ?? fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
-const terminologyUrl = env.TERMINOLOGY_URL ?? 'http://terminology-mcp.localdomain:8000';
-// The served table: the committed one with systems and providers kept current from generative-systems.
-const runtimeTablePath = env.PROVENANCE_RUNTIME_TABLE
-  ?? join(dirname(env.PROVENANCE_DB ?? 'provenance.sqlite'), 'match-table.runtime.json');
-// The model overlay lives in the database once seeded from the repo's data/overlay.json (first start only).
-if (!store.overlaySeeded()) {
-  const seedPath = env.PROVENANCE_OVERLAY_SEED ?? fileURLToPath(new URL('../data/overlay.json', import.meta.url));
-  const seed = JSON.parse(readFileSync(seedPath, 'utf8')) as { revision: number; entries: { label: string; model: string | null;
-    local?: boolean; systems?: string[]; note?: string }[] };
-  store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null })),
-    seed.revision);
+// Local files only: the served-table cache, and the SQLite database used before Postgres (PROVENANCE_DB).
+const stateDir = env.PROVENANCE_STATE_DIR ?? (env.PROVENANCE_DB ? dirname(env.PROVENANCE_DB) : '.');
+const log = (message: string, extra: Record<string, unknown> = {}) => console.log(JSON.stringify({ message, ...extra }));
+
+async function main() {
+  // Storage is the cluster's Postgres: the provenance database and role. POSTGRES_ADMIN_URL is never used at runtime.
+  const url = env.PROVENANCE_DATABASE_URL;
+  if (!url) throw new Error('PROVENANCE_DATABASE_URL is required (postgres://provenance:…@postgresql.localdomain/provenance).');
+  const store = await Store.open(pgDb(url));
+
+  const sqlitePath = env.PROVENANCE_DB ?? join(stateDir, 'provenance.sqlite');
+  const imported = await importSqlite(store, sqlitePath);
+  if (imported.imported) log('imported SQLite data', { path: sqlitePath, counts: imported.counts });
+
+  // The model overlay lives in the database once seeded from the repo's data/overlay.json (first start only).
+  if (!(await store.overlaySeeded())) {
+    const seedPath = env.PROVENANCE_OVERLAY_SEED ?? fileURLToPath(new URL('../data/overlay.json', import.meta.url));
+    const seed = JSON.parse(readFileSync(seedPath, 'utf8')) as { revision: number; entries: { label: string; model: string | null;
+      local?: boolean; systems?: string[]; note?: string }[] };
+    await store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null })),
+      seed.revision);
+  }
+
+  const baseTablePath = env.PROVENANCE_MATCH_TABLE ?? fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
+  const terminologyUrl = env.TERMINOLOGY_URL ?? 'http://terminology-mcp.localdomain:8000';
+  // The served table is a local cache: the committed table with live systems and the database's overlay.
+  const runtimeTablePath = env.PROVENANCE_RUNTIME_TABLE ?? join(stateDir, 'match-table.runtime.json');
+  const follower = new Follower({ store, baseUrl: terminologyUrl, baseTablePath, runtimeTablePath });
+  await follower.rebuildTable();
+
+  const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower });
+  await follower.start(env.PROVENANCE_FOLLOW !== 'off');
+  server.listen(port, host, () => log('provenance-mcp listening', { host, port }));
+
+  const shutdown = () => { follower.stop(); server.close(() => { store.close().finally(() => process.exit(0)); }); };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
-const follower = new Follower({ store, baseUrl: terminologyUrl, baseTablePath, runtimeTablePath });
-follower.rebuildTable();
 
-const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower });
-follower.start(env.PROVENANCE_FOLLOW !== 'off');
-server.listen(port, host, () => console.log(JSON.stringify({ message: 'provenance-mcp listening', host, port })));
-
-const shutdown = () => { follower.stop(); server.close(() => { store.close(); process.exit(0); }); };
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+main().catch(error => { console.error(JSON.stringify({ message: 'startup failed', error: String(error) })); process.exit(1); });
