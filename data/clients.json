@@ -1,5 +1,5 @@
 {
-  "note": "Client identification rules, in priority order. First match wins. Seeded once into the database; the admin page owns them after that, and export writes them back. Infrastructure stays in this file and is attached when the served table is built. The match-table builder does not read this file. Ported from Concept Clusters modules/mcpClientIdentity.js HOST_FINGERPRINTS (2026-11-28) plus measured redirect-URI rules. 'system' is a generative-systems slug; 'creditAs' applies the Claude-family rule. Name patterns are case-insensitive.",
+  "note": "Client identification rules, in priority order. First match wins. Seeded once into the database; the admin page owns them after that, and export writes them back. The match-table builder also reads this file and copies the rules and infrastructure into the committed table, so a change here is in the next rebuild. Ported from Concept Clusters modules/mcpClientIdentity.js HOST_FINGERPRINTS (2026-11-28) plus measured redirect-URI rules. 'system' is a generative-systems slug; 'creditAs' applies the Claude-family rule. Name patterns are case-insensitive.",
   "clients": [
     {
       "system": "claude",

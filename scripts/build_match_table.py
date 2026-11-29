@@ -40,6 +40,8 @@ def makers_from(doc, snapshot_date):
     seen_providers, seen_makers = set(), set()
     rows = []
     for row in crosswalk:
+        if not isinstance(row, dict):
+            raise SystemExit(f"data/makers.json: crosswalk row {row!r} must be an object with provider and maker")
         provider, maker = row.get("provider"), row.get("maker")
         if not isinstance(provider, str) or not isinstance(maker, str):
             raise SystemExit(f"data/makers.json: crosswalk row {row} needs provider and maker strings")
