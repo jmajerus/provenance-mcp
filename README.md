@@ -227,6 +227,7 @@ are not that company's own models.
 
 - John Majerus maintains the project.
 - OpenAI Codex assisted with the model picker, model retirement workflows, and review fixes.
+- Grok 4.7 assisted with the originator census, the provider crosswalk, and the review fixes.
 
 ## License
 
