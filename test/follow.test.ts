@@ -2,7 +2,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,12 +21,13 @@ let state: { log: string; version: number; terms: Term[]; sets?: { scheme: strin
 let changes: { n: number; kind: string; terms: string[] }[];
 const reports: Record<string, unknown>[] = [];
 let down = false;
+let beforeSnapshot: ((at: string | null) => void) | undefined;
 let fake: Server; let fakeBase: string;
 
 beforeEach(() => {
   state = { log: 'log-1', version: 10, terms: [term('p-cursor', 'cursor', 'Cursor', 0), term('s-cursor', 'cursor', 'Cursor', 1, ['p-cursor'])],
     sets: [{ scheme: 'generative-systems', slug: 'agent-harnesses', members: ['s-cursor'] }] };
-  changes = []; reports.length = 0; down = false;
+  changes = []; reports.length = 0; down = false; beforeSnapshot = undefined;
 });
 
 before(async () => {
@@ -34,7 +35,10 @@ before(async () => {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
     if (down) { res.statusCode = 503; return res.end('{}'); }
-    if (url.pathname === '/api/state') return res.end(JSON.stringify(state));
+    if (url.pathname === '/api/state') {
+      beforeSnapshot?.(url.searchParams.get('at'));
+      return res.end(JSON.stringify(state));
+    }
     if (url.pathname === '/api/changes') {
       const since = Number(url.searchParams.get('since'));
       return res.end(JSON.stringify({ log: state.log, version: state.version, changes: changes.filter(c => c.n > since) }));
@@ -129,6 +133,76 @@ test('terminology-mcp down: the error is kept, nothing throws', async () => {
   down = true;
   await follower.tick();
   assert.match(String((await follower.status()).lastError), /503/);
+});
+
+test('a snapshot ahead of the checked changes cannot publish a slug rename', async () => {
+  const { follower, table } = await setup();
+  await follower.tick();
+  state.version = 11;
+  changes.push({ n: 11, kind: 'edited', terms: ['s-cursor'] });
+  let requestedAt: string | null = null;
+  beforeSnapshot = at => {
+    requestedAt = at;
+    state.version = 12;
+    state.terms[1] = { ...state.terms[1], slug: 'cursor-ide' };
+    changes.push({ n: 12, kind: 'slugged', terms: ['s-cursor'] });
+  };
+  await follower.tick();
+  assert.equal(requestedAt, '11');
+  assert.equal((await follower.status()).through, 10);
+  assert.match((await follower.status()).lastError ?? '', /changed while reading/);
+  assert.equal(table().systems[0].slug, 'cursor');
+  assert.equal(reports.at(-1)?.through, 10);
+  await follower.tick();
+  assert.equal((await follower.status()).blocked?.at, 12);
+  assert.equal(reports.at(-1)?.through, 10, 'earlier unpublished changes are not acknowledged');
+});
+
+test('the next tick retries a failed publication before advancing progress', async () => {
+  const { follower, store, runtimeTablePath, table } = await setup();
+  await follower.tick();
+  state.version = 11;
+  state.terms.push(term('s-nova', 'nova', 'Nova', 1, ['p-cursor']));
+  changes.push({ n: 11, kind: 'added', terms: ['s-nova'] });
+  const blockedPath = runtimeTablePath + '.next';
+  mkdirSync(blockedPath);
+  try {
+    await follower.tick();
+    assert.ok((await follower.status()).lastError);
+    assert.equal((await follower.status()).through, 10);
+    assert.equal((await store.getValue<{ version: number }>('follow.snapshot'))?.version, 10);
+    assert.equal(reports.at(-1)?.through, 10);
+    assert.deepEqual(table().systems.map((x: { slug: string }) => x.slug), ['cursor']);
+  } finally { rmdirSync(blockedPath); }
+  await follower.tick();
+  assert.deepEqual(table().systems.map((x: { slug: string }) => x.slug), ['cursor', 'nova']);
+  assert.equal(reports.at(-1)?.through, 11);
+  assert.equal((await follower.status()).lastError, null);
+});
+
+test('following holds a change that would orphan picker models until the offers are repaired', async () => {
+  const { follower, store, table } = await setup();
+  state.terms.push(term('s-nova', 'nova', 'Nova', 1, ['p-cursor']));
+  const entry = { label: 'Composer', model: null, local: true, systems: ['cursor'], note: null };
+  await store.seedOverlay([entry], 1);
+  await follower.tick();
+  assert.deepEqual(table().overlay[0].systems, ['cursor']);
+  state.version = 11;
+  state.terms = state.terms.filter(t => t.id !== 's-cursor');
+  changes.push({ n: 11, kind: 'removed', terms: ['s-cursor'] });
+  await follower.tick();
+  assert.equal((await follower.status()).blocked?.code, 'unoffered-models');
+  assert.match((await follower.status()).blocked?.reason ?? '', /Composer/);
+  assert.equal(reports.at(-1)?.through, 10);
+  assert.deepEqual(table().overlay[0].systems, ['cursor']);
+  await assert.rejects(follower.resolveHold(), /Composer/);
+
+  const [saved] = await store.listOverlay();
+  await store.saveOverlay({ ...entry, systems: ['nova'] }, saved.id);
+  await follower.tick();
+  assert.equal((await follower.status()).blocked, null);
+  assert.equal(reports.at(-1)?.through, 11);
+  assert.deepEqual(table().overlay[0].systems, ['nova']);
 });
 
 test('proposal fast path: the new system is in the table and the sighting identifies it at once', async () => {

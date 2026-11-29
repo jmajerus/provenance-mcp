@@ -699,7 +699,9 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   `reset: true`.
 - **Each tick** fetches `/api/changes?since=N&scheme=generative-systems`.
   The scheme is small, so any change triggers a fresh snapshot rather than
-  applying changes one by one.
+  applying changes one by one. The follower requests the snapshot at the
+  checked version and verifies the log and version in the reply. If they
+  differ, the next tick checks changes again from the previous cursor.
 - **Runtime table:** the service serves the committed table (models, overlay,
   client rules, credit templates) with systems and providers taken from the
   live snapshot. The result is written to the state directory
@@ -708,11 +710,13 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   carries the followed version, and sightings are reclassified when the table
   changes.
 - **Held changes:** a system's `slugged` change, since slugs are client ids
-  and frozen once published, and `scheme-deleted`. They are reported as
-  `blocked`, and nothing is applied until John decides;
-  `POST /api/follow/resolve` then accepts the current state.
-- **Progress** goes to `/api/subscribers/provenance-mcp/progress` on every
-  tick, which doubles as the heartbeat. `GET /api/follow` shows the cursor,
+  and frozen once published, and `scheme-deleted`. The service keeps serving
+  the previous table until an operator accepts the current state through
+  `POST /api/follow/resolve`. If a snapshot would leave model entries without
+  a picker, the hold names those entries. Update their offers and follow again.
+- **Progress** goes to `/api/subscribers/provenance-mcp/progress` as a heartbeat.
+  The service advances its cursor only after a changed table is published.
+  `GET /api/follow` shows the cursor,
   the last tick, the last error and any hold.
 
 The committed table (models.dev snapshot, overlay, client rules) is still

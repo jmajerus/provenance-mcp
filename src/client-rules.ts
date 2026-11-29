@@ -1,5 +1,5 @@
 import type { ClientFingerprint, Table } from './rules/table.js';
-import { identify, systemByName, type IdentifiedVia } from './rules/identify.js';
+import { identify, systemByName, type Frame, type IdentifiedVia } from './rules/identify.js';
 import type { CheckInRecord, ProbeRecord, Sighting, SightingStatus } from './store.js';
 
 const LIST_FIELDS = ['nameEquals', 'titleEquals', 'metaKeys', 'userAgentEquals', 'redirectHosts'] as const;
@@ -110,6 +110,17 @@ const isLoopback = (host: string) => host === 'localhost' || host === '::1' || h
 /** Protocol-defined meta keys say nothing about which client sent them. */
 const isGenericMetaKey = (key: string) => key.startsWith('io.modelcontextprotocol/') || key === 'progressToken';
 
+export function probeFrame(probe: ProbeRecord, pair?: Pick<CheckIn, 'name' | 'title'>): Frame {
+  const oauth = (probe.access?.claims?.oauth as { fields?: Record<string, unknown> } | undefined)?.fields;
+  const redirectUri = typeof oauth?.client_redirect_uri === 'string' ? oauth.client_redirect_uri : null;
+  return {
+    clientInfo: { name: probe.client.name ?? pair?.name ?? null, title: probe.client.title ?? pair?.title ?? null },
+    userAgent: probe.userAgent,
+    metaKeys: probe.metaKeys,
+    oauth: { redirectUri },
+  };
+}
+
 /**
  * Pair a probe with the client's initialize check-in and draft a rule from both. The probe carries what each
  * call sends (meta keys, user agent, Access OAuth fields); the client's name usually only arrives in
@@ -123,12 +134,10 @@ export function suggestFromProbe(table: Table, probe: ProbeRecord, near: CheckIn
   const infra = (table.t.infrastructure ?? []).find(r => (probe.userAgent && r.userAgentEquals?.includes(probe.userAgent))
     || (probe.client.name && r.nameEquals?.includes(probe.client.name)));
   const pair = checkIns[0];
-  const name = probe.client.name ?? pair?.name ?? null;
-  const title = probe.client.title ?? pair?.title ?? null;
-  const oauth = (probe.access?.claims?.oauth as { fields?: Record<string, unknown> } | undefined)?.fields;
-  const redirectUri = typeof oauth?.client_redirect_uri === 'string' ? oauth.client_redirect_uri : null;
-  const id = identify(table, { clientInfo: { name, title }, userAgent: probe.userAgent, metaKeys: probe.metaKeys,
-    oauth: { redirectUri } }, reviewed);
+  const frame = probeFrame(probe, pair);
+  const name = frame.clientInfo?.name;
+  const redirectUri = frame.oauth?.redirectUri;
+  const id = identify(table, frame, reviewed);
   const identifiesAs = { system: id.system, matched: id.matched, via: id.via };
   if (infra) return { checkIns, identifiesAs, infrastructure: infra.label, draft: null };
 

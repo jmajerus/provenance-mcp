@@ -205,3 +205,26 @@ test('a probe pairs only with check-ins from its own user agent, not a sighting\
   await store.recordCheckIn({ name: 'stale', userAgent: 'agent-c/1' }, old);
   assert.deepEqual(await store.checkInsNear('agent-c/1', new Date()), [], 'check-ins over an hour before the probe are not paired');
 });
+
+test('a probe preview uses the saved rule order and reports the winner without writing a rule', async () => {
+  const userAgent = 'preview-agent/1';
+  await store.recordCheckIn({ name: 'claude-code', userAgent });
+  await store.recordProbe({ capturedAt: new Date().toISOString(), label: 'Preview', client: { name: null, title: null, version: null },
+    metaKeys: [], perRequestClientInfo: null, userAgent, protocolVersion: null });
+  const probeId = (await store.listProbes()).find(p => p.userAgent === userAgent)!.id;
+  const before = await store.listClientRules();
+  const draft = { probeId, system: 'grok', nameEquals: ['claude-code'] };
+  const preview = async (position: number) => {
+    const res = await call('POST', '/api/clients/preview', { ...draft, position });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const front = await preview(0);
+  assert.deepEqual(front.current.winner, { position: 3, system: 'claude-code', draft: false });
+  assert.equal(front.current.system, 'claude');
+  assert.deepEqual(front.proposed.winner, { position: 1, system: 'grok', draft: true });
+  assert.equal(front.proposed.system, 'grok');
+  const end = await preview(before.length);
+  assert.deepEqual(end.proposed, end.current, 'the earlier rule still wins');
+  assert.deepEqual(await store.listClientRules(), before);
+});

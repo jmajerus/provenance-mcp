@@ -86,14 +86,14 @@ function museDetails(name: string) {
  * Identify the client from the frame. Rules come from the match table, in priority order; the first that
  * matches wins. An observed model (Codex turn metadata, Muse's client name) beats a self-declared one.
  */
-export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<string, string>): Identity {
+export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<string, string>,
+  rules = table.t.clients ?? [], onMatch?: (rule: ClientFingerprint) => void): Identity {
   const name = text(frame.clientInfo?.name);
   const title = text(frame.clientInfo?.title);
   const userAgent = text(frame.userAgent);
   const f = { name, title, userAgent, metaKeys: frame.metaKeys ?? [], host: redirectHost(frame.oauth?.redirectUri) };
   const clientName = name || title || userAgent || null;
   const declared = text(frame.clientInfo?.model) || null;
-  const rules = table.t.clients ?? [];
   // Rules' redirect hosts, names, titles and meta keys first, then names a reviewer mapped to a system
   // ('altLabel' sightings), then a name that is a system's own slug or label (slugs are client ids), then
   // rules' user agents, so a user agent never outranks the name, whichever rule it sits in (e.g. the generic
@@ -114,6 +114,7 @@ export function identify(table: Table, frame: Frame, reviewed?: ReadonlyMap<stri
     const [rule, userAgentOnly] = entry;
     const via = matchRule(rule, f, userAgentOnly);
     if (!via) continue;
+    onMatch?.(rule);
     let model: string | null = null; let reasoning: string | null = null; let modelSource: Identity['modelSource'] = null;
     if (rule.system === 'codex') {
       const turn = frame.meta?.['x-codex-turn-metadata'];

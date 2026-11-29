@@ -180,10 +180,13 @@ export class Store {
   }
 
   /** Set a sighting's review status. Returns the updated sighting, or null when it doesn't exist. */
-  async setReview(key: string, review: SightingReview, now = new Date()): Promise<Sighting | null> {
-    const r = await this.db.query('UPDATE sightings SET status = $1, system = $2, note = $3, reviewed_at = $4, automatic = $5 WHERE key = $6',
-      [review.status, review.system ?? null, review.note ?? null, now, review.automatic, key]);
-    return r.rowCount ? this.getSighting(key) : null;
+  async setReview(key: string, review: SightingReview, options: { now?: Date; onlyIfAutomatic?: boolean } = {}): Promise<Sighting | null> {
+    const { now = new Date(), onlyIfAutomatic = false } = options;
+    const { rows } = await this.db.query(`UPDATE sightings
+      SET status = $1, system = $2, note = $3, reviewed_at = $4, automatic = $5
+      WHERE key = $6 AND (NOT $7::boolean OR automatic) RETURNING *`,
+      [review.status, review.system ?? null, review.note ?? null, now, review.automatic, key, onlyIfAutomatic]);
+    return rows[0] ? rowToSighting(rows[0]) : null;
   }
 
   async setProposal(key: string, outcome: ProposalOutcome) {
@@ -493,12 +496,36 @@ export class Store {
     });
   }
 
+  /** Capture entries, membership and revision together while overlay and client-rule edits wait. */
+  async tableSettings() {
+    return this.db.transaction(async tx => {
+      const store = new Store(tx);
+      let overlay = null;
+      let clients = null;
+      if (await store.overlaySeeded()) {
+        await lockRevision(tx, 'overlay.revision');
+        overlay = { entries: await store.listOverlay(), curated: await store.listCurated(), revision: await store.overlayRevision() };
+      }
+      if (await store.clientRulesSeeded()) {
+        await lockRevision(tx, 'clients.revision');
+        clients = { entries: await store.listClientRules(), revision: await store.clientRulesRevision() };
+      }
+      return { overlay, clients };
+    });
+  }
+
   async getValue<T>(key: string): Promise<T | null> {
     const row = (await this.db.query<{ value: T }>('SELECT value FROM kv WHERE key = $1', [key])).rows[0];
     return row ? row.value : null;
   }
 
   async setValue(key: string, value: unknown) { await setValueIn(this.db, key, value); }
+
+  async setValues(values: Record<string, unknown>) {
+    await this.db.transaction(async tx => {
+      for (const [key, value] of Object.entries(values)) await setValueIn(tx, key, value);
+    });
+  }
 
   async close() { await this.db.close(); }
 }

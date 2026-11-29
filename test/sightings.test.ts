@@ -65,6 +65,17 @@ test('ignore and reset', async () => {
   assert.deepEqual([s?.status, s?.automatic, s?.note], ['unreviewed', true, null]);
 });
 
+test('a stale automatic review cannot overwrite a newer manual decision', async () => {
+  const key = 'review-race';
+  await forward({ name: key });
+  assert.equal((await store.getSighting(key))?.automatic, true);
+  await review(key, { status: 'ignored', note: 'Reviewed by hand' });
+  const stale = await store.setReview(key, { status: 'known', system: 'cursor', automatic: true }, { onlyIfAutomatic: true });
+  assert.equal(stale, null);
+  const saved = await store.getSighting(key);
+  assert.deepEqual([saved?.status, saved?.system, saved?.note], ['ignored', null, 'Reviewed by hand']);
+});
+
 test('review input is validated', async () => {
   await forward({ name: 'Another Agent' });
   assert.equal((await review('another agent', { status: 'known' })).status, 400, 'known is automatic only');
