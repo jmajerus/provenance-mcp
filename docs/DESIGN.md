@@ -1,7 +1,6 @@
 # provenance-mcp: shared provenance design
 
-*Status, 2026-11-27: canonical design, agreed across terminology-mcp,
-Concept Clusters and iasp-build. Nothing is implemented in this repo yet.*
+*Status, 2026-11-29: canonical design. The service in this repo implements it.*
 
 This is the **normative** document for everything the apps share: the
 provenance shape, collaboration rules, contributor matching, credit
@@ -44,7 +43,7 @@ Where this document and those differ, this document wins.
 | models.dev | external | Model ids, display names, makers |
 | Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
-| Match table | provenance-mcp, served | Versioned JSON: the committed table (models.dev snapshot, client rules, templates) with live systems and the database's overlay. Apps query the service; they don't keep copies |
+| Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies |
 | Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
@@ -133,6 +132,8 @@ The model comes from `model` or from the `(…)` tail. It is resolved in this or
 2. A **bare id**, resolved to the model's **maker**, never a reseller. models.dev
    lists the same id under many providers, and the maker is the one on the
    maker list. A bare id with no maker entry warns and asks for the qualified form.
+   A model's `status` (`deprecated`, or null) is not consulted. A retired model
+   resolves the same way, with its maker still attached.
 3. A **models.dev display name** of a maker row, case-insensitive. It is tried
    as written, then with the system label prefixed, which restores CC's stored
    short form: "Claude (Opus 5.5)" becomes "Claude Opus 5.5".
@@ -151,15 +152,26 @@ Records written by machines carry the normalized `provider/id`.
 
 ### Two provider namespaces
 
-The table carries two lists, with **no implied mapping between them**:
+The table carries two lists. They are joined only by `crosswalk`, and only
+for the models.dev snapshot the table was built from:
 
-- `generative-systems` provider slugs (depth 0): anthropic, openai, google,
-  microsoft, meta, z-ai, cursor, kilo-code;
-- models.dev **maker** ids: anthropic, openai, google, xai, meta, zai,
-  moonshotai, deepseek.
+- `generative-systems` provider slugs (depth 0);
+- the **originator census**: models.dev provider ids whose rows in that
+  snapshot are that company's own models, retired ones included. It is
+  recorded in [data/makers.json](../data/makers.json) with an `asOf` date,
+  and `sources.makerCensus` repeats that date. It is not a registry of going
+  concerns. A deprecated model keeps its maker. A provider is omitted only
+  when the rows under its id are not that company's models, as with a
+  reseller catalog: those qualified ids resolve with `maker: null`.
 
-They differ (for example `z-ai` vs `zai`) and overlap only partly. If anything ever
-needs to join them, an explicit crosswalk is added to the table, with fixtures.
+The slugs differ (for example `z-ai` vs `zai`) and overlap only partly.
+`crosswalk` maps a provider slug to a census id, and it lists the pairs whose
+strings already match, so equality is not a silent rule. A provider with no
+entry is unmapped: picker suggestions return null, and `modelMakerMismatch`
+does not run. A models.dev provider is not an originator just because a slug
+matches it. The builder refuses a snapshot whose date is not the census
+`asOf`, so a new snapshot cannot keep last time's companies without someone
+reading the file.
 
 ## `resolve`
 
@@ -200,9 +212,11 @@ needs to join them, an explicit crosswalk is added to the table, with fixtures.
   - `unknownModel`
   - `retiredSystem`
   - `providerNotContributor`
-  - `modelMakerMismatch`: a `provider-bound` system credited with another
-    maker's model. It warns, never rejects; proxies make it possible, just
-    unusual (fixture set 3, 2026-11-28).
+  - `modelMakerMismatch`: a `provider-bound` system credited with a model
+    whose maker is not the one `crosswalk` gives for that system's provider.
+    It warns, never rejects; proxies make it possible, just unusual
+    (fixture set 3, 2026-11-28). No warning when the provider is unmapped
+    or the model's maker is unknown.
 
   The validation codes, such as `humanWithGenerative` or
   `authorNotContributor`, are listed in
@@ -571,6 +585,7 @@ credit alias catalog in `overlay`. Schema 2 is available through
   "sources": {
     "generativeSystems": { "version": 695, "log": "b8e1db33-…" },
     "modelsDev": { "snapshot": "2026-11-27" },
+    "makerCensus": { "asOf": "2026-11-27" },
     "overlay": { "revision": 1 }
   },
   "providers": [
@@ -585,6 +600,10 @@ credit alias catalog in `overlay`. Schema 2 is available through
   ],
   "makers": [
     { "id": "anthropic", "label": "Anthropic" }
+  ],
+  "crosswalk": [
+    { "provider": "anthropic", "maker": "anthropic" },
+    { "provider": "z-ai", "maker": "zai" }
   ],
   "models": [
     {
@@ -611,9 +630,11 @@ credit alias catalog in `overlay`. Schema 2 is available through
 - **`systems`** holds depth-1 terms, retired ones included. **`providers`**
   holds depth-0 terms. `links` may carry the SKOS match kinds plus `homepage`
   and `seeAlso`.
-- **`models`** is trimmed from models.dev. Makers keep their full rows, and
-  other providers keep `id`, `provider` and `name`, which is enough to validate
-  a qualified id and to detect a bare id that exists only under resellers.
+- **`models`** is trimmed from models.dev. Makers keep their full rows,
+  including deprecated ones, and other providers keep `id`, `provider` and
+  `name`, which is enough to validate a qualified id and to detect a bare id
+  that exists only under resellers. `status` records models.dev's deprecation.
+  It does not remove the maker, and resolution does not read it.
 - **Versions:** consumers log `sources`, so every build or stamp records which
   vocabulary it matched against. `schema` changes only on a breaking change.
 - **`providers[].altLabels`** and **`systems[].sets`** (additive in schema 1,
@@ -651,11 +672,15 @@ recorded when the system offers them. An app can provide its own override.
   removes all aliases of that model from picker offers and keeps their
   retirement metadata in `modelAliases`. Canonical models retain their ID
   and model metadata in the match table even if a new upstream snapshot
-  drops them. Local aliases can share a `localModel` identifier to retire
-  together. Undo checks the version of the retirement being reversed, keeps
-  its historical snapshot, and restores assignments still present in the
-  picker configuration. Saving a curated list preserves hidden retired
-  assignments. Switching to model assignments follows the stored scopes.
+  drops them. The maker stays on a retired model. Local aliases can share a
+  `localModel` identifier to retire together. Undo checks the version of the
+  retirement being reversed, keeps its historical snapshot, and restores
+  assignments still present in the picker configuration. Saving a curated
+  list preserves hidden retired assignments. Switching to model assignments
+  follows the stored scopes.
+- **Suggestions** for curating: entries whose model the crosswalk's maker
+  makes, and local exceptions whose label starts with the system's or that
+  maker's name. Null when the system's provider has no crosswalk entry.
 - Every overlay write takes the overlay revision row first, so edits do not
   interleave. `overlay.json` stores assignments in each entry's `systems` and
   curated lists in `curated: {system: [labels]}`. Exports also carry
@@ -663,21 +688,21 @@ recorded when the system offers them. An app can provide its own override.
 
 ### Where the table is published
 
-- **The production table** is committed at
-  [tables/match-table.json](../tables/match-table.json).
+- **The committed table** at
+  [tables/match-table.json](../tables/match-table.json) holds the models.dev
+  snapshot, credit templates, and the fallback systems and providers used
+  when no generative-systems snapshot has been stored. The originator census
+  and the crosswalk are the judgments made for that models.dev snapshot, and
+  they are replaced with it.
   [scripts/build_match_table.py](../scripts/build_match_table.py) regenerates
-  it from:
-  - terminology-mcp's `/api/state`;
-  - a models.dev `api.json` download;
-  - [data/overlay.json](../data/overlay.json), [data/credit.json](../data/credit.json)
-    and [data/clients.json](../data/clients.json).
-
-  The two data files hold the central editor's state until the editor exists.
-  The builder is standard-library Python for now, and moves into the shared
-  package later.
+  it from terminology-mcp's `/api/state`, a models.dev `api.json` download,
+  [data/makers.json](../data/makers.json), [data/overlay.json](../data/overlay.json),
+  [data/credit.json](../data/credit.json) and [data/clients.json](../data/clients.json).
+  The census `asOf` must equal the snapshot date.
 - **Consumers** don't vendor the table. They query the service, which serves
   the committed table merged with live systems and the database's overlay.
 - **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
+- **Concept Clusters' pickers** read `GET /api/match-table` at run time.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
   labels and 8 flagged local exceptions. Revision 2 added "Muse Spark 2.0",
   the full form of "Spark 2.0". Three exceptions have a candidate models.dev
@@ -725,9 +750,11 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   applying changes one by one. The follower requests the snapshot at the
   checked version and verifies the log and version in the reply. If they
   differ, the next tick checks changes again from the previous cursor.
-- **Runtime table:** the service serves the committed table (models, overlay,
-  client rules, credit templates) with systems and providers taken from the
-  live snapshot. The result is written to the state directory
+- **Runtime table:** the service serves the committed snapshot (models, the
+  originator census and crosswalk for that snapshot, credit templates,
+  fallback systems) with systems and providers
+  from the live snapshot, overlay and client rules from the database, and
+  infrastructure from `data/clients.json`. The result is written to the state directory
   (`match-table.runtime.json`) and re-derived on start, so a deploy that
   ships new models or rules keeps the live systems. `sources.generativeSystems`
   carries the followed version, and sightings are reclassified when the table
@@ -742,8 +769,9 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   `GET /api/follow` shows the cursor,
   the last tick, the last error and any hold.
 
-The committed table (models.dev snapshot, overlay, client rules) is still
-regenerated with `scripts/build_match_table.py` and shipped with a deploy.
+The models.dev snapshot, with the originator census and crosswalk for that
+date, plus credit and fallback systems, is regenerated with
+`scripts/build_match_table.py` and shipped with a deploy.
 Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md).
 
 ## Out of scope here
@@ -776,7 +804,8 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | Storage is the cluster's Postgres: the `provenance` database and role on postgresql.localdomain. The superuser URL is used only to create them. Existing SQLite data was imported once. |
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
-| 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. |
+| 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. Retiring a model removes it from pickers and keeps its maker. |
+| 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 
 ## Open questions
 

@@ -550,7 +550,7 @@ export function createApp(options: AppOptions) {
     const entries = all.filter(e => !retirements.has(modelKey(e)));
     return {
       system: { slug, label: system.label, provider: system.provider, sets: system.sets ?? [],
-        makerLabel: system.provider ? t.makers.get(system.provider) ?? null : null },
+        makerLabel: t.makers.get(t.makerForProvider(system.provider) ?? '') ?? null },
       mode: curated.has(slug) ? 'curated' : 'open',
       offered: entries.filter(e => isOffered(slug, e, curated)).map(e => e.id),
       suggested: suggestOffers(t, slug, entries),

@@ -234,6 +234,30 @@
           "match": "exactMatch"
         }
       ]
+    },
+    {
+      "slug": "fixture-bound-zai",
+      "label": "Fixture Bound Z",
+      "altLabels": [],
+      "status": "active",
+      "provider": "z-ai",
+      "links": [],
+      "sets": [
+        "provider-bound"
+      ],
+      "fixture": true
+    },
+    {
+      "slug": "fixture-unmapped",
+      "label": "Fixture Unmapped",
+      "altLabels": [],
+      "status": "active",
+      "provider": "microsoft",
+      "links": [],
+      "sets": [
+        "provider-bound"
+      ],
+      "fixture": true
     }
   ],
   "makers": [
@@ -269,6 +293,16 @@
       "id": "deepseek",
       "label": "DeepSeek"
     }
+  ],
+  "crosswalk": [
+    { "provider": "anthropic", "maker": "anthropic" },
+    { "provider": "openai", "maker": "openai" },
+    { "provider": "google", "maker": "google" },
+    { "provider": "xai", "maker": "xai" },
+    { "provider": "meta", "maker": "meta" },
+    { "provider": "z-ai", "maker": "zai" },
+    { "provider": "moonshotai", "maker": "moonshotai" },
+    { "provider": "deepseek", "maker": "deepseek" }
   ],
   "models": [
     {

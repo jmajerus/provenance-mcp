@@ -95,9 +95,9 @@ test('forwarded sighting without a name is refused', async () => {
 });
 
 test('match table and health are served', async () => {
-  const health = await (await fetch(`${base}/api/health`)).json() as { ok: boolean; matchTable: { overlay: { revision: number } } };
+  const health = await (await fetch(`${base}/api/health`)).json() as { ok: boolean; matchTable: { modelsDev: { snapshot: string } } };
   assert.equal(health.ok, true);
-  assert.equal(typeof health.matchTable.overlay.revision, 'number');
+  assert.equal(health.matchTable.modelsDev.snapshot, '2026-11-27');
   const table = await (await fetch(`${base}/api/match-table`)).json() as { schema: number };
   assert.equal(table.schema, 1);
 });

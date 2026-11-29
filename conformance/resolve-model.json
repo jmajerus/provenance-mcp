@@ -38,6 +38,7 @@
     },
     {
       "id": "bare-id-reseller-only",
+      "note": "The provider is absent from this table's originator census, so it is not the maker of this row. A deprecated model under a census provider still resolves to that maker; status is not consulted.",
       "input": { "contributor": { "name": "Cursor", "model": "qwen3.8-27b" } },
       "expect": { "model": { "id": null, "match": "unresolved" }, "warnings": ["bareIdNoMaker"] }
     },
@@ -195,9 +196,27 @@
     },
     {
       "id": "makers-outside-scheme-providers",
-      "note": "xai is a maker but not a generative-systems provider; the namespaces are separate.",
+      "note": "xai is a maker but not a generative-systems provider in this fixture; the namespaces are joined only by the crosswalk.",
       "input": { "contributor": { "name": "Cursor", "model": "xai/grok-4.7" } },
       "expect": { "system": { "provider": "cursor" }, "model": { "id": "xai/grok-4.7", "maker": "xai", "makerLabel": "xAI", "match": "providerId" }, "warnings": [] }
+    },
+    {
+      "id": "provider-bound-crosswalk-other-maker-warns",
+      "note": "Fixture Bound Z is provider-bound to z-ai, which the crosswalk maps to maker zai. An Anthropic model warns (set 4).",
+      "input": { "contributor": "Fixture Bound Z (claude-opus-5-5)" },
+      "expect": { "system": { "slug": "fixture-bound-zai", "provider": "z-ai" }, "model": { "id": "anthropic/claude-opus-5-5", "maker": "anthropic", "match": "modelId" }, "warnings": ["modelMakerMismatch"] }
+    },
+    {
+      "id": "provider-bound-crosswalk-own-maker-passes",
+      "note": "The check compares maker ids through the crosswalk, so z-ai and zai are the same maker.",
+      "input": { "contributor": "Fixture Bound Z (glm-5.3)" },
+      "expect": { "system": { "slug": "fixture-bound-zai" }, "model": { "id": "zai/glm-5.3", "maker": "zai", "match": "modelId" }, "warnings": [] }
+    },
+    {
+      "id": "provider-bound-unmapped-provider-not-judged",
+      "note": "Fixture Unmapped is provider-bound to microsoft, which has no crosswalk entry, so a foreign model is not judged.",
+      "input": { "contributor": "Fixture Unmapped (claude-opus-5-5)" },
+      "expect": { "system": { "slug": "fixture-unmapped", "provider": "microsoft" }, "model": { "id": "anthropic/claude-opus-5-5", "maker": "anthropic" }, "warnings": [] }
     }
   ]
 }

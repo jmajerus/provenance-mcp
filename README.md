@@ -150,13 +150,15 @@ through the server's Access hostname.
     current offers alongside new provider suggestions. Include or remove
     individual models and review the planned additions and removals before
     saving. Saving records exactly the selected models, including
-    any third-party models the system itself offers. App-specific overrides
-    can live in the app.
+    any third-party models the system itself offers. Suggestions come from
+    the provider's crosswalk entry, and the button is hidden when that
+    provider is unmapped. App-specific overrides can live in the app.
   - Removing an offer affects that system. The **Offer removal history**
     records when it was entered and its effective date, if supplied.
     **Retire** is available from a model row in either view, including during an
     offer review. It removes the model from all pickers and puts it in
-    **Retired**. Its aliases remain available for existing and historical credits.
+    **Retired**. Its aliases remain available for existing and historical credits,
+    and the maker stays attached.
     Use **Undo** after retiring or **Undo retirement** in **Retired** to restore
     picker assignments that are still configured.
 - **Sightings** opens on **Needs review**. Choose **Review** to link the client
@@ -215,7 +217,11 @@ are `POST /api/credit`'s `errors` and the conformance fixtures.
 
 Regenerate it with [scripts/build_match_table.py](scripts/build_match_table.py)
 from terminology-mcp's `/api/state`, a models.dev `api.json`,
-[data/overlay.json](data/overlay.json), [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
+[data/makers.json](data/makers.json), [data/overlay.json](data/overlay.json),
+[data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
+The census `asOf` must match the snapshot date. Deprecated models keep their
+maker. A provider is left out of the census only when the rows under its id
+are not that company's own models.
 
 ## Contributors
 

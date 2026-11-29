@@ -36,7 +36,7 @@ after(async () => { server.close(); await store.close(); });
 
 const call = (method: string, path: string, body?: unknown) =>
   fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-const served = () => new Map((JSON.parse(readFileSync(runtimeTablePath, 'utf8')) as MatchTable).overlay.map(o => [o.label, o.systems ?? []]));
+const served = () => new Map(((JSON.parse(readFileSync(runtimeTablePath, 'utf8')) as MatchTable).overlay ?? []).map(o => [o.label, o.systems ?? []]));
 const ids = async () => new Map((await store.listOverlay()).map(e => [e.label, e.id]));
 type Offers = { mode: string; offered: number[]; suggested: number[] | null; system: { makerLabel: string | null } };
 const offers = async (slug: string) => await (await call('GET', `/api/offers/${slug}`)).json() as Offers;
@@ -60,7 +60,10 @@ test('suggestions include provider models and matching local entries without unr
   assert.ok(!claude.some(l => l.startsWith('GPT')));
   assert.ok(!claude.includes('Gemini 3.5 Flash'), 'an explicit external offer is not a provider suggestion');
   assert.ok(label(suggestOffers(table, 'codex', entries)).includes('Codex 5.3'));
-  assert.equal(suggestOffers(table, 'cursor', entries), null, 'Cursor is not a models.dev maker');
+  assert.ok(label(suggestOffers(table, 'zcode', entries)).includes('GLM 5.3'), 'z-ai maps to maker zai');
+  assert.equal(suggestOffers(table, 'cursor', entries), null, 'Cursor has no crosswalk entry');
+  assert.equal(suggestOffers(table, 'qwen-code', entries), null, 'Alibaba matches a models.dev id and is still unmapped');
+  assert.equal((await offers('zcode')).system.makerLabel, 'Z.AI');
 });
 
 test('the seed lists only recorded offers and keeps every credit alias', async () => {

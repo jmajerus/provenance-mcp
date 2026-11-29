@@ -1,0 +1,15 @@
+{
+  "asOf": "2026-11-27",
+  "note": "Originator census for one models.dev snapshot, not a list of going concerns. asOf must equal the snapshot date passed to scripts/build_match_table.py, so a new snapshot cannot reuse this file unchanged. Keep a provider while the rows under its id are that company's own models, including deprecated ones: a retired model keeps its maker. Omit a provider only when those rows are not its own models. crosswalk maps a generative-systems provider slug to one of these ids, including pairs whose strings already match, and only for this same snapshot. A provider with no crosswalk entry is unmapped. Nothing is joined by comparing slugs. Alibaba, Mistral, Amazon Bedrock and Poe are omitted: their catalogs also carry other companies' models.",
+  "makers": ["anthropic", "openai", "google", "xai", "meta", "zai", "moonshotai", "deepseek"],
+  "crosswalk": [
+    { "provider": "anthropic", "maker": "anthropic" },
+    { "provider": "openai", "maker": "openai" },
+    { "provider": "google", "maker": "google" },
+    { "provider": "xai", "maker": "xai" },
+    { "provider": "meta", "maker": "meta" },
+    { "provider": "z-ai", "maker": "zai" },
+    { "provider": "moonshotai", "maker": "moonshotai" },
+    { "provider": "deepseek", "maker": "deepseek" }
+  ]
+}
