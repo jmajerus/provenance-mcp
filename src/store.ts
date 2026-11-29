@@ -286,6 +286,8 @@ export class Store {
    */
   async saveClientRule(rule: ClientFingerprint, opts: { id?: number; position?: number } = {}): Promise<ClientRuleEntry> {
     const rowId = await this.db.transaction(async tx => {
+      // Concurrent saves would each renumber from their own read of the order: take the revision row first.
+      await lockRevision(tx, 'clients.revision');
       const order = (await tx.query<{ id: number }>('SELECT id FROM client_rules ORDER BY position, id')).rows.map(r => r.id);
       let rid: number;
       let at: number;
@@ -310,6 +312,7 @@ export class Store {
 
   async deleteClientRule(id: number) {
     return this.db.transaction(async tx => {
+      await lockRevision(tx, 'clients.revision');
       const r = await tx.query('DELETE FROM client_rules WHERE id = $1', [id]);
       if (r.rowCount) await bumpRevision(tx, 'clients.revision');
       return r.rowCount > 0;
@@ -386,6 +389,12 @@ export class Store {
 
 async function setValueIn(db: Db, key: string, value: unknown) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
+}
+
+/** Lock a revision row for the rest of the transaction, creating it when missing. */
+async function lockRevision(db: Db, key: string) {
+  await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [key, '0']);
+  await db.query('SELECT value FROM kv WHERE key = $1 FOR UPDATE', [key]);
 }
 
 async function bumpRevision(db: Db, key = 'overlay.revision') {

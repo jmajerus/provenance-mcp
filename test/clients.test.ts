@@ -141,3 +141,39 @@ test('a probe is paired with its check-in and drafts a rule', async () => {
   assert.equal(again.suggestion.identifiesAs.system, 'grok');
   assert.deepEqual([(await store.getSighting('odd-cli'))?.status, (await store.getSighting('odd-cli'))?.system], ['known', 'grok']);
 });
+
+test('a user agent never outranks the name, even inside a rule with other matchers', () => {
+  const mixed = new Table({ ...table.t, clients: [{ system: 'grok', nameEquals: ['other'], userAgentEquals: ['Claude-User'] }, ...(table.t.clients ?? [])] });
+  const byName = identify(mixed, { clientInfo: { name: 'perplexity' }, userAgent: 'Claude-User' });
+  assert.deepEqual([byName.system, byName.via], ['perplexity', 'systemName']);
+  const byAgent = identify(mixed, { clientInfo: { name: 'nobody-knows' }, userAgent: 'Claude-User' });
+  assert.deepEqual([byAgent.system, byAgent.via], ['grok', 'userAgent'], 'the mixed rule still matches by user agent, last');
+  const byOther = identify(mixed, { clientInfo: { name: 'other' } });
+  assert.deepEqual([byOther.system, byOther.via], ['grok', 'clientInfo']);
+});
+
+test('drafts keep creditAs, and leave the system empty when nothing points to one', async () => {
+  const at = new Date().toISOString();
+  const probe = (label: string | null, userAgent: string) => store.recordProbe({ capturedAt: at, label, client: { name: null, title: null, version: null },
+    metaKeys: [], perRequestClientInfo: null, userAgent, protocolVersion: null, access: null });
+  await store.recordSighting({ name: 'claude-code', userAgent: 'cc-test-agent' }, 'initialize');
+  await probe('cc', 'cc-test-agent');
+  await store.recordSighting({ name: 'nameless-thing', userAgent: 'nameless/1' }, 'initialize');
+  await probe(null, 'nameless/1');
+  type P = { label: string | null; userAgent: string; suggestion: { draft: { system: string | null; creditAs?: string; nameEquals?: string[] } } };
+  const probes = (await (await call('GET', '/api/probes')).json() as { probes: P[] }).probes;
+  const cc = probes.find(p => p.userAgent === 'cc-test-agent')!.suggestion.draft;
+  assert.deepEqual([cc.system, cc.creditAs], ['claude-code', 'claude']);
+  const none = probes.find(p => p.userAgent === 'nameless/1')!.suggestion.draft;
+  assert.deepEqual([none.system, none.nameEquals], [null, ['nameless-thing']]);
+  assert.equal((await call('POST', '/api/clients', none)).status, 400, 'the reviewer must pick a system');
+});
+
+test('concurrent saves keep positions distinct', async () => {
+  const before = (await store.listClientRules()).length;
+  const saved = await Promise.all([1, 2, 3, 4].map(i => store.saveClientRule({ system: 'grok', nameEquals: [`race-${i}`] })));
+  const rows = (await store.db.query<{ position: number }>('SELECT position FROM client_rules ORDER BY position')).rows.map(r => r.position);
+  assert.deepEqual(rows, rows.map((_, i) => i), 'positions are 0..n-1 with no duplicates');
+  assert.equal(rows.length, before + 4);
+  for (const e of saved) await store.deleteClientRule(e.id);
+});

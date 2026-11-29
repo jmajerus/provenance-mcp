@@ -50,6 +50,8 @@ export interface CheckIn {
   status: SightingStatus; system: string | null;
 }
 
+export type DraftRule = Omit<ClientFingerprint, 'system'> & { system: string | null };
+
 export interface ProbeSuggestion {
   /** initialize check-ins from the same user agent, nearest in time first. The first is the likely pair. */
   checkIns: CheckIn[];
@@ -57,8 +59,11 @@ export interface ProbeSuggestion {
   identifiesAs: { system: string | null; matched: string | null; via: IdentifiedVia | null };
   /** The gateway this probe came through, when it is infrastructure: there is no client to write a rule for. */
   infrastructure: string | null;
-  /** A pre-filled rule for the admin page, or null for infrastructure. */
-  draft: ClientFingerprint | null;
+  /**
+   * A pre-filled rule for the admin page, or null for infrastructure. `system` is null when nothing points to
+   * one: the reviewer picks it before saving.
+   */
+  draft: DraftRule | null;
 }
 
 const isLoopback = (host: string) => host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./.test(host);
@@ -95,10 +100,13 @@ export function suggestFromProbe(table: Table, probe: ProbeRecord, sightings: Si
   let host = '';
   try { host = redirectUri ? new URL(redirectUri).hostname.toLowerCase() : ''; } catch { host = ''; }
   const metaKeys = probe.metaKeys.filter(k => !isGenericMetaKey(k));
-  const guess = id.matched ?? (probe.label ? systemByName(table, probe.label) : undefined) ?? pair?.system ?? '';
+  // Keep an existing rule's credit: a client matched as claude-code is credited as claude (creditAs).
+  const guess = id.matched ?? (probe.label ? systemByName(table, probe.label) : undefined) ?? pair?.system ?? null;
+  const creditAs = id.matched && id.system && id.system !== id.matched ? id.system : null;
   const day = probe.capturedAt.slice(0, 10);
-  const draft: ClientFingerprint = {
+  const draft: DraftRule = {
     system: guess,
+    ...(creditAs ? { creditAs } : {}),
     ...(name ? { nameEquals: [name] } : {}),
     ...(metaKeys.length ? { metaKeys } : {}),
     ...(host && !isLoopback(host) ? { redirectHosts: [host] } : {}),
