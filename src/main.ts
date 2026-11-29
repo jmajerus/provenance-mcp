@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { requestAccessConfig } from './access.js';
 import { createApp } from './server.js';
-import { Store } from './store.js';
+import { Store, type ModelRetirement } from './store.js';
 import { pgDb } from './db.js';
 import { Follower } from './follow.js';
 import { importSqlite } from './import-sqlite.js';
@@ -31,9 +31,9 @@ async function main() {
   if (!(await store.overlaySeeded())) {
     const seedPath = env.PROVENANCE_OVERLAY_SEED ?? fileURLToPath(new URL('../data/overlay.json', import.meta.url));
     const seed = JSON.parse(readFileSync(seedPath, 'utf8')) as { revision: number; entries: { label: string; model: string | null;
-      local?: boolean; systems?: string[]; note?: string }[]; curated?: Record<string, string[]> };
+      local?: boolean; systems?: string[]; note?: string }[]; curated?: Record<string, string[]>; retirements?: ModelRetirement[] };
     await store.seedOverlay(seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: e.note ?? null })),
-      seed.revision, seed.curated ?? {});
+      seed.revision, seed.curated ?? {}, seed.retirements ?? []);
   }
 
   // Client identification rules likewise: seeded once from data/clients.json, then owned by the admin page.

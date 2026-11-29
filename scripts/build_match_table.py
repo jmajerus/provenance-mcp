@@ -76,11 +76,26 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
                 entry.update({"family": row.get("family"), "released": row.get("release_date"),
                               "status": row.get("status")})
             models.append(entry)
+    def model_key(entry):
+        return ("id:" + entry["model"].lower() if entry.get("model")
+                else "local:" + " ".join(entry["label"].split()).lower())
+
+    retirements = {model_key(r): r for r in overlay.get("retirements", [])}
+    by_id = {r["id"].lower(): r for r in models}
+    for record in retirements.values():
+        if record.get("model"):
+            key = record["model"].lower()
+            row = by_id.get(key) or record.get("snapshot")
+            if row:
+                row = {k: v for k, v in row.items() if k != "retirement"}
+                if not record.get("undoneAt"):
+                    row["retirement"] = {"recordedAt": record["recordedAt"], "effectiveOn": record.get("effectiveOn")}
+                by_id[key] = row
+    models = list(by_id.values())
     ids = {m["id"] for m in models}
 
     system_slugs = {s["slug"] for s in systems}
-    # Curated systems offer exactly their listed entries; open ones offer general entries and those naming
-    # them. Each entry's served systems are derived from that, as in src/offers.ts.
+    # Picker offers come only from explicit model or system assignments.
     curated = {k: {label.strip().lower() for label in v} for k, v in overlay.get("curated", {}).items()}
     unknown_curated = set(curated) - system_slugs
     if unknown_curated:
@@ -92,15 +107,8 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
             raise SystemExit(f"overlay curated {system}: unknown labels {stale}")
     slug_order = [s["slug"] for s in systems]
 
-    def served_systems(e):
-        own = e.get("systems", [])
-        key = e["label"].strip().lower()
-        to = [s for s in slug_order if (key in curated[s] if s in curated else (not own or s in own))]
-        if not to:
-            raise SystemExit(f"overlay {e['label']!r}: no system offers it")
-        return [] if not own and len(to) == len(slug_order) else to
-
     out_overlay = []
+    model_aliases = []
     for e in overlay["entries"]:
         if e.get("model") and e["model"] not in ids:
             raise SystemExit(f"overlay {e['label']!r}: {e['model']} not in models.dev")
@@ -112,10 +120,15 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         item = {"label": e["label"], "model": e.get("model")}
         if e.get("local"):
             item["local"] = True
-        served = served_systems(e)
-        if served:
-            item["systems"] = served
-        out_overlay.append(item)
+        record = retirements.get(model_key(e))
+        retired = record if record and not record.get("undoneAt") else None
+        if retired:
+            item["retirement"] = {"recordedAt": retired["recordedAt"], "effectiveOn": retired.get("effectiveOn")}
+        model_aliases.append(item)
+        key = e["label"].strip().lower()
+        served = [s for s in slug_order if (key in curated[s] if s in curated else s in e.get("systems", []))]
+        if served and not retired:
+            out_overlay.append({**item, "systems": served})
 
     return {
         "schema": 1,
@@ -130,6 +143,7 @@ def build(state, models_dev, overlay, credit, snapshot_date, clients=None):
         "makers": [{"id": m, "label": models_dev[m]["name"]} for m in MAKERS],
         "models": models,
         "overlay": out_overlay,
+        "modelAliases": model_aliases,
         "credit": {k: credit[k] for k in ("templates", "preferred", "maxLength")},
         **({"clients": check_clients(clients["clients"], system_slugs)} if clients else {}),
         **({"infrastructure": [{k: v for k, v in r.items() if k != "note"} for r in clients.get("infrastructure", [])]}

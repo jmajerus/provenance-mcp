@@ -180,80 +180,29 @@ test('the next tick retries a failed publication before advancing progress', asy
   assert.equal((await follower.status()).lastError, null);
 });
 
-test('following holds a change that would orphan picker models until the offers are repaired', async () => {
+test('a replacement system gets no implicit offers and the alias remains available for credits', async () => {
   const { follower, store, table } = await setup();
-  state.terms.push(term('s-nova', 'nova', 'Nova', 1, ['p-cursor']));
-  const entry = { label: 'Composer', model: null, local: true, systems: ['cursor'], note: null };
-  await store.seedOverlay([entry], 1);
-  await follower.tick();
-  assert.deepEqual(table().overlay[0].systems, ['cursor']);
-  state.version = 11;
-  state.terms = state.terms.filter(t => t.id !== 's-cursor');
-  changes.push({ n: 11, kind: 'removed', terms: ['s-cursor'] });
-  await follower.tick();
-  assert.equal((await follower.status()).blocked?.code, 'unoffered-models');
-  assert.match((await follower.status()).blocked?.reason ?? '', /Composer/);
-  assert.equal(reports.at(-1)?.through, 10);
-  assert.deepEqual(table().overlay[0].systems, ['cursor']);
-  await assert.rejects(follower.resolveHold(), /Composer/);
-
-  const [saved] = await store.listOverlay();
-  await store.saveOverlay({ ...entry, systems: ['nova'] }, saved.id);
-  await follower.tick();
-  assert.equal((await follower.status()).blocked, null);
-  assert.equal(reports.at(-1)?.through, 11);
-  assert.deepEqual(table().overlay[0].systems, ['nova']);
-});
-
-test('an operator can recover a model whose replacement system exists only in the held snapshot', async () => {
-  const { follower, store, runtimeTablePath, table } = await setup();
   const entry = { label: 'Replacement model', model: null, local: true, systems: ['cursor'], note: 'Keep this note' };
   await store.seedOverlay([entry], 1);
   const [saved] = await store.listOverlay();
   await follower.tick();
+  assert.deepEqual(table().overlay[0].systems, ['cursor']);
   state.terms[1] = term('s-next', 'next', 'Next', 1, ['p-cursor']);
   state.version = 12;
   changes.push({ n: 11, kind: 'removed', terms: ['s-cursor'] }, { n: 12, kind: 'added', terms: ['s-next'] });
+  // Existing installations may still have the old kind of offer hold saved.
+  await store.setValue('follow.status', { ...(await follower.status()),
+    blocked: { at: 12, code: 'unoffered-models', reason: 'Previous release required a picker' } });
   await follower.tick();
-  assert.equal((await follower.status()).blocked?.code, 'unoffered-models');
-  assert.equal((await follower.status()).through, 10);
-
-  const app = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower });
-  await new Promise<void>(r => app.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}`;
-  const write = (path: string, body: unknown, method = 'POST') => fetch(base + path, {
-    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const save = () => write(`/api/overlay/${saved.id}`, { ...entry, systems: ['next'] }, 'PUT');
-  try {
-    assert.equal((await save()).status, 400, 'the old table does not expose the replacement');
-    const preview = await write('/api/follow/resolve', {});
-    assert.equal(preview.status, 409);
-    const { offerRecovery } = await preview.json();
-    assert.deepEqual(offerRecovery, { log: 'log-1', version: 12, labels: [entry.label] });
-    assert.equal(table().overlay[0].label, entry.label);
-
-    const stale = await write('/api/follow/resolve', { offerRecovery: { ...offerRecovery, version: 11 } });
-    assert.equal(stale.status, 409);
-    const partial = await write('/api/follow/resolve', { offerRecovery: { ...offerRecovery, labels: [] } });
-    assert.equal(partial.status, 409, 'each hidden model needs approval');
-    assert.equal((await follower.status()).through, 10);
-
-    const accept = await write('/api/follow/resolve', { offerRecovery });
-    assert.equal(accept.status, 200);
-    assert.equal((await accept.json()).through, 12);
-    assert.deepEqual(table().systems.map((s: { slug: string }) => s.slug), ['next']);
-    assert.deepEqual(table().overlay, [], 'the orphan is never made a general picker offer');
-    const { entries } = await (await fetch(base + '/api/overlay')).json();
-    assert.deepEqual(entries.map((e: { id: number; offeredTo: string[]; note: string }) => [e.id, e.offeredTo, e.note]),
-      [[saved.id, [], entry.note]]);
-
-    assert.equal((await save()).status, 200);
-    assert.deepEqual(table().overlay, [{ label: entry.label, model: null, local: true, systems: ['next'] }]);
-    assert.equal((await store.getOverlay(saved.id))?.note, entry.note);
-  } finally {
-    await new Promise<void>(r => app.close(() => r()));
-  }
+  assert.equal((await follower.status()).blocked, null);
+  assert.equal((await follower.status()).through, 12);
+  assert.deepEqual(table().systems.map((s: { slug: string }) => s.slug), ['next']);
+  assert.deepEqual(table().overlay, []);
+  assert.deepEqual(table().modelAliases, [{ label: entry.label, model: null, local: true }]);
+  await store.saveOverlay({ ...entry, systems: ['next'] }, saved.id);
+  await follower.rebuildTable();
+  assert.deepEqual(table().overlay[0].systems, ['next']);
+  assert.equal((await store.getOverlay(saved.id))?.note, entry.note);
 });
 
 test('proposal fast path: the new system is in the table and the sighting identifies it at once', async () => {

@@ -1,4 +1,4 @@
-import { N, type Table, type TableModel } from './table.js';
+import { N, type Retirement, type Table, type TableModel } from './table.js';
 
 /** A contributor as written: a bare name or a structured entry (docs/DESIGN.md, "The provenance object"). */
 export type Contributor = string | {
@@ -11,7 +11,7 @@ export type ModelMatch = 'providerId' | 'modelId' | 'modelName' | 'overlayLabel'
 export interface Resolution {
   kind: 'human' | 'generative';
   system: { slug: string | null; label: string | null; status: string | null; provider: string | null; providerLabel: string | null; match: SystemMatch };
-  model: { id: string | null; name: string | null; maker: string | null; makerLabel: string | null; pickerLabel: string | null; local: boolean; written: string | null; match: ModelMatch };
+  model: { id: string | null; name: string | null; maker: string | null; makerLabel: string | null; pickerLabel: string | null; local: boolean; written: string | null; match: ModelMatch; retirement?: Retirement };
   warnings: string[];
 }
 
@@ -77,7 +77,7 @@ function modelOut(table: Table, row: TableModel | null, match: ModelMatch, writt
   if (!row) return { id: null, name: null, maker: null, makerLabel: null, pickerLabel: label, local, written, match };
   const maker = table.makers.has(row.provider) ? row.provider : null;
   return { id: row.id, name: row.name, maker, makerLabel: maker ? table.makers.get(maker) ?? null : null,
-    pickerLabel: table.pickerLabelFor(row.id), local: false, written, match };
+    pickerLabel: table.pickerLabelFor(row.id), local: false, written, match, ...(row.retirement ? { retirement: row.retirement } : {}) };
 }
 
 function resolveModel(table: Table, written: string | null, systemLabel: string | null, unlisted: boolean,
@@ -108,7 +108,8 @@ function resolveModel(table: Table, written: string | null, systemLabel: string 
   for (const c of candidates) {
     const o = table.overlayByLabel.get(N(c));
     if (!o) continue;
-    if (o.local || !o.model) return modelOut(table, null, 'overlayLabel', w, true, o.label);
+    if (o.local || !o.model) return { ...modelOut(table, null, 'overlayLabel', w, true, o.label),
+      ...(o.retirement ? { retirement: o.retirement } : {}) };
     const row = table.modelsById.get(o.model.toLowerCase());
     if (row) return modelOut(table, row, 'overlayLabel', w);
   }

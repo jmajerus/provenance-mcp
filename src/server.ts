@@ -5,25 +5,25 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { createMcpServer } from './mcp.js';
-import { OfferConflict, REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sightingKey, type ClientSelfReport, type ReviewStatus,
+import { REVIEW_STATUSES, SIGHTING_STATUSES, RetiredModelError, SightingLimiter, modelKey, sightingKey, type ClientSelfReport, type ReviewStatus,
   type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
-import { StaleOfferRecovery, UnofferedModels, type Follower, type OfferRecovery } from './follow.js';
+import type { Follower } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
-import { stamp } from './rules/stamp.js';
+import { reconcile, stamp } from './rules/stamp.js';
 import { identify } from './rules/identify.js';
 import { resolve, fields as contributorFields, type Contributor } from './rules/resolve.js';
 import { bylineName, renderCreditLine } from './rules/credit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
-import { isOffered, suggestOffers, unoffered, type Curated, type OfferEntry } from './offers.js';
+import { isOffered, servedSystems, suggestOffers } from './offers.js';
 
 export const MAX_BODY_BYTES = 1_000_000;
 
@@ -52,7 +52,7 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(text);
 }
 
-async function readJson(req: IncomingMessage, empty?: Record<string, never>): Promise<unknown> {
+async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -60,7 +60,6 @@ async function readJson(req: IncomingMessage, empty?: Record<string, never>): Pr
     if (total > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large.');
     chunks.push(chunk as Buffer);
   }
-  if (!total && empty) return empty;
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw new HttpError(400, 'Request body is not valid JSON.'); }
 }
@@ -122,6 +121,19 @@ export function sightingEvidence(s: Sighting): Record<string, unknown> {
 }
 
 const clipText = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+const today = () => new Date().toISOString().slice(0, 10);
+
+function calendarDate(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new HttpError(400, `${field} must be a date in YYYY-MM-DD form.`);
+  }
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value || value > today()) {
+    throw new HttpError(400, `${field} must be a valid date no later than today.`);
+  }
+  return value;
+}
 
 /** Keep only what describes the client. Anything else a caller sends is dropped, never stored. */
 export function sanitizeFrame(raw: unknown): Frame {
@@ -235,8 +247,10 @@ export function createApp(options: AppOptions) {
       changed: result.changed,
       client: c.system
         ? { system: c.system, matched: c.matched, via: c.via, clientName: c.clientName, model: c.model, modelSource: c.modelSource, reasoning: c.reasoning }
-        : { unidentified: true, clientName: c.clientName },
+        : { unidentified: true, clientName: c.clientName,
+            ...(c.model ? { model: c.model, modelSource: c.modelSource ?? 'declared' } : {}) },
       collaboration: (result.provenance.collaboration as string | undefined) ?? null,
+      ...(result.warnings.includes('retiredModel') ? { warnings: result.warnings } : {}),
     };
     // Audit and sighting writes never fail the stamp: the caller's provenance is what matters.
     try {
@@ -369,19 +383,27 @@ export function createApp(options: AppOptions) {
     const errors = validate(t, prov, { authors });
     const valid = !!prov && typeof prov === 'object' && !Array.isArray(prov);
     const list = valid && Array.isArray((prov as Provenance).contributors) ? (prov as Provenance).contributors as unknown[] : [];
+    const newIndexes = params.newContributorIndexes ?? [];
+    if (!Array.isArray(newIndexes) || newIndexes.some(index => !Number.isInteger(index) || index < 0 || index >= list.length)) {
+      throw new HttpError(400, 'newContributorIndexes must contain zero-based indexes into contributors.');
+    }
+    const newContributors = new Set(newIndexes);
     const contributors = list.map((c, index) => {
       if (!(typeof c === 'string' && c.trim()) && !(c && typeof c === 'object' && !Array.isArray(c)
           && typeof (c as { name?: unknown }).name === 'string' && (c as { name: string }).name.trim())) {
         return { index, valid: false };
       }
       const r = resolve(t, c as Contributor);
+      const retiredNewModel = r.kind === 'generative' && !!r.model.retirement && newContributors.has(index);
+      if (retiredNewModel && !errors.includes('retiredModel')) errors.push('retiredModel');
       return {
         index, valid: true, name: contributorFields(c as Contributor).name, kind: r.kind,
         system: r.system.slug ? { slug: r.system.slug, label: r.system.label, status: r.system.status, match: r.system.match } : null,
         model: r.model.match === 'none' ? null : { id: r.model.id, name: r.model.name, pickerLabel: r.model.pickerLabel,
-          local: r.model.local, written: r.model.written, match: r.model.match },
+          local: r.model.local, written: r.model.written, match: r.model.match,
+          ...(r.model.retirement ? { retirement: r.model.retirement } : {}) },
         bylineName: r.kind === 'generative' ? bylineName(t, c as Contributor) : null,
-        warnings: r.warnings,
+        warnings: retiredNewModel ? [...r.warnings, 'retiredModel'] : r.warnings,
       };
     });
     const warnings = contributors.flatMap(c => ('warnings' in c ? (c.warnings as string[]) : []).map(code => ({ index: c.index, code })));
@@ -394,6 +416,69 @@ export function createApp(options: AppOptions) {
         })
       : null;
     return send(res, 200, { creditLine, contributors, warnings, errors, matchTable: t.t.sources });
+  }
+
+  /** Make an explicitly dated correction to an older work. The caller stores the returned provenance. */
+  async function correctHistoricalCredit(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const app = clipText(body?.app, 64);
+    const reason = clipText(body?.reason, 500);
+    const occurredOn = calendarDate(body?.occurredOn, 'occurredOn');
+    if (!app || !reason || !occurredOn || occurredOn >= today()) throw new HttpError(400, 'app, reason and a past occurredOn date are required.');
+    const mixedDefault = body?.mixedDefault ?? 'humanPrimary';
+    if (!(COLLABORATION as readonly unknown[]).includes(mixedDefault)) throw new HttpError(400, 'mixedDefault is not a collaboration mode.');
+    const prior = body?.provenance;
+    if (!prior || typeof prior !== 'object' || Array.isArray(prior)) throw new HttpError(400, 'Pass the existing work’s provenance.');
+    const before = prior as Provenance;
+    if (before.contributors !== undefined && !Array.isArray(before.contributors)) {
+      throw new HttpError(400, 'Existing contributors must be a list.');
+    }
+    const draft = body?.contributor as Record<string, unknown> | undefined;
+    const name = clipText(draft?.name);
+    const model = clipText(draft?.model);
+    if (!name || !model) throw new HttpError(400, 'contributor needs a system name and a model.');
+    const t = table.current().table;
+    const resolved = resolve(t, { name, model });
+    const retired = resolved.model.retirement;
+    if (!resolved.system.slug || !retired) throw new HttpError(422, 'Choose a known system and a retired model.');
+    if (occurredOn >= (retired.effectiveOn ?? retired.recordedAt.slice(0, 10))) {
+      throw new HttpError(422, retired.effectiveOn ? 'The contribution must predate the effective retirement date.'
+        : 'The contribution must predate the recording of the retirement.');
+    }
+    const modelId = resolved.model.id;
+    const released = modelId ? t.modelsById.get(modelId.toLowerCase())?.released : null;
+    if (released && /^\d{4}-\d{2}-\d{2}$/.test(released) && occurredOn < released) {
+      throw new HttpError(422, 'The contribution predates the recorded model release.');
+    }
+    const contributors = [...(before.contributors ?? [])];
+    const index = body?.contributorIndex ?? contributors.length;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > contributors.length) {
+      throw new HttpError(400, 'contributorIndex must name an existing row or the end of the list.');
+    }
+    const modelLabel = modelId ?? resolved.model.pickerLabel ?? model;
+    const modelForm = body?.modelForm ?? 'id';
+    if (modelForm !== 'id' && modelForm !== 'label') throw new HttpError(400, 'modelForm must be "id" or "label".');
+    const previous = contributors[index];
+    const { name: _name, model: _model, unlisted: _unlisted, kind: _kind, ...details } =
+      previous && typeof previous === 'object' ? previous : {};
+    const contributor = { name: resolved.system.label!, model: modelLabel };
+    contributors[index] = modelForm === 'id' ? { ...details, ...contributor }
+      : Object.keys(details).length ? { ...details, name: bylineName(t, contributor) } : bylineName(t, contributor);
+    const candidate = { ...before, contributors };
+    if (validate(t, candidate).includes('contributorInvalid')) throw new HttpError(422, 'The provenance contains an invalid contributor.');
+    const provenance = reconcile(t, candidate, mixedDefault as Collaboration);
+    const errors = validate(t, provenance);
+    if (errors.length) return send(res, 422, { error: 'The corrected provenance is invalid.', errors });
+    const warnings = [...resolved.warnings, ...(!retired.effectiveOn ? ['retirementDateUnknown'] : [])];
+    const changed = JSON.stringify(before) !== JSON.stringify(provenance);
+    if (changed) {
+      await store.recordStamp({
+        capturedAt: new Date().toISOString(), app, tool: null, creditWorthy: true, changed,
+        client: { historical: true, system: resolved.system.slug, model: modelLabel },
+        collaboration: provenance.collaboration ?? null, historicalCorrection: { occurredOn, reason }, warnings,
+      });
+    }
+    return send(res, 200, { provenance, changed, creditLine: renderCreditLine(t, provenance, { mixedDefault: mixedDefault as Collaboration }), warnings });
   }
 
   /** Add (no id) or edit an overlay entry. The served table is rebuilt at once. */
@@ -413,19 +498,8 @@ export function createApp(options: AppOptions) {
     const unknown = systems.filter(x => !t.systemsBySlug.has(x));
     if (unknown.length) throw new HttpError(400, `Unknown systems: ${unknown.join(', ')}.`);
     const input: OverlayInput = { label, model: row ? row.id : null, local, systems, note: clipText(body?.note, 500) };
-    // The entry must still reach some picker: a system-specific entry's systems may all be curated without
-    // it, and a general one is offered by no system when every system is curated. Checked under the lock.
-    const reachable = (savedId: number, curated: Curated) => {
-      const probe: OfferEntry = { id: savedId, label, model: input.model, systems };
-      if (unoffered([probe], curated, t.t.systems.map(x => x.slug)).length) {
-        throw new HttpError(409, systems.length
-          ? `No picker would offer "${label}": ${systems.join(', ')} ${systems.length > 1 ? 'are' : 'is'} unknown.`
-          : `No picker would offer "${label}": every system is curated. Name the systems that should offer it in "Only for systems".`);
-      }
-    };
     let entry;
-    try { entry = await store.saveOverlay(input, id, reachable); } catch (error) {
-      if (error instanceof HttpError) throw error;
+    try { entry = await store.saveOverlay(input, id, calendarDate(body?.removedOn, 'removedOn')); } catch (error) {
       if (/duplicate label/.test(String(error))) throw new HttpError(409, `Another entry already uses the label "${label}".`);
       throw error;
     }
@@ -433,18 +507,33 @@ export function createApp(options: AppOptions) {
     return send(res, id === undefined ? 201 : 200, { entry, revision: await store.overlayRevision() });
   }
 
+  async function retireModel(id: number, req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    const effectiveOn = calendarDate(body?.effectiveOn, 'effectiveOn');
+    const note = clipText(body?.note, 500);
+    const t = table.current().table;
+    const retirement = await store.retireModel(id, { effectiveOn, note }, id => t.modelsById.get(id.toLowerCase()));
+    if (!retirement) throw new HttpError(404, 'No such overlay entry.');
+    await options.follower?.rebuildTable();
+    return send(res, 200, { retirement, revision: await store.overlayRevision() });
+  }
+
   /** What one system's picker offers: its mode, the offered entry ids, and a suggested list for curating. */
   async function offersFor(slug: string) {
     const t = table.current().table;
     const system = t.systemsBySlug.get(slug);
     if (!system) throw new HttpError(404, 'No such system.');
-    const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
+    const [all, curated, retirements, removals] = await Promise.all([
+      store.listOverlay(), store.listCurated(), store.listRetirements(), store.listOfferRemovals(slug),
+    ]);
+    const entries = all.filter(e => !retirements.has(modelKey(e)));
     return {
       system: { slug, label: system.label, provider: system.provider, sets: system.sets ?? [],
         makerLabel: system.provider ? t.makers.get(system.provider) ?? null : null },
       mode: curated.has(slug) ? 'curated' : 'open',
       offered: entries.filter(e => isOffered(slug, e, curated)).map(e => e.id),
       suggested: suggestOffers(t, slug, entries),
+      removals,
     };
   }
 
@@ -456,17 +545,9 @@ export function createApp(options: AppOptions) {
     if (mode !== 'open' && mode !== 'curated') throw new HttpError(400, 'mode must be "open" or "curated".');
     const ids = body?.entries;
     if (!Array.isArray(ids) || ids.some(x => !Number.isInteger(x))) throw new HttpError(400, 'entries must be a list of overlay entry ids.');
-    const slugs = t.t.systems.map(x => x.slug);
     try {
-      await store.setOffers(slug, mode, [...new Set(ids as number[])], (entries: OfferEntry[], curated: Curated) => {
-        const orphans = unoffered(entries, curated, slugs);
-        if (orphans.length) {
-          throw new HttpError(409, `No picker would offer ${orphans.map(e => '"' + e.label + '"').join(', ')}. Keep ${orphans.length > 1 ? 'them' : 'it'} here, offer ${orphans.length > 1 ? 'them' : 'it'} elsewhere first, or delete ${orphans.length > 1 ? 'them' : 'it'}.`);
-        }
-      });
+      await store.setOffers(slug, mode, [...new Set(ids as number[])], calendarDate(body?.removedOn, 'removedOn'));
     } catch (error) {
-      if (error instanceof HttpError) throw error;
-      if (error instanceof OfferConflict) throw new HttpError(409, error.message);
       if (/unknown overlay entries/.test(String(error))) throw new HttpError(400, (error as Error).message);
       throw error;
     }
@@ -561,26 +642,27 @@ export function createApp(options: AppOptions) {
       return void res.end(ADMIN_PAGE);
     }
     if (path === '/api/overlay' && req.method === 'GET') {
-      const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
+      const [entries, curated, retirements] = await Promise.all([store.listOverlay(), store.listCurated(), store.listRetirements()]);
       const slugs = table.current().table.t.systems.map(x => x.slug);
       return send(res, 200, { revision: await store.overlayRevision(),
         curated: Object.fromEntries([...curated].map(([k, v]) => [k, [...v]])),
-        // offeredTo is null for a general entry offered everywhere and empty when no picker offers it.
         entries: entries.map(e => {
-          const to = slugs.filter(slug => isOffered(slug, e, curated));
-          return { ...e, offeredTo: !e.systems.length && to.length && to.length === slugs.length ? null : to };
+          const retirement = retirements.get(modelKey(e));
+          return { ...e, ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
         }) });
     }
     const offers = /^\/api\/offers\/([a-z0-9-]+)$/.exec(path);
     if (offers && req.method === 'GET') return send(res, 200, await offersFor(offers[1]));
     if (offers && req.method === 'PUT') return setOffers(offers[1], req, res);
     if (path === '/api/overlay/export' && req.method === 'GET') {
+      const retirements = await store.listRetirements({ includeUndone: true });
       return send(res, 200, {
         revision: await store.overlayRevision(),
         exportedFrom: 'provenance-mcp admin', exportedAt: new Date().toISOString(),
-        note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems apply to every system.',
+        note: 'Curated layer over models.dev, edited in provenance-mcp\'s admin page. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Entries without systems are aliases only unless a curated picker explicitly lists them.',
         entries: (await store.listOverlay()).map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}),
           ...(e.systems.length ? { systems: e.systems } : {}), ...(e.note ? { note: e.note } : {}) })),
+        ...(retirements.size ? { retirements: [...retirements.values()] } : {}),
         ...await (async () => {
           const [entries, curated] = await Promise.all([store.listOverlay(), store.listCurated()]);
           if (!curated.size) return {};
@@ -590,6 +672,14 @@ export function createApp(options: AppOptions) {
       }, { 'content-disposition': 'attachment; filename="overlay.json"' });
     }
     if (path === '/api/overlay' && req.method === 'POST') return saveOverlay(req, res);
+    const retirement = /^\/api\/overlay\/(\d+)\/retire$/.exec(path);
+    if (retirement && req.method === 'POST') return retireModel(Number(retirement[1]), req, res);
+    if (retirement && req.method === 'DELETE') {
+      const undone = await store.undoModelRetirement(Number(retirement[1]), url.searchParams.get('recordedAt') ?? undefined);
+      if (!undone) throw new HttpError(404, 'No such model retirement.');
+      await options.follower?.rebuildTable();
+      return send(res, 200, { retirement: undone, revision: await store.overlayRevision() });
+    }
     const overlayItem = /^\/api\/overlay\/(\d+)$/.exec(path);
     if (overlayItem && req.method === 'PUT') return saveOverlay(req, res, Number(overlayItem[1]));
     if (overlayItem && req.method === 'DELETE') {
@@ -601,7 +691,7 @@ export function createApp(options: AppOptions) {
       const q = normalise(url.searchParams.get('q') ?? '');
       const t = table.current().table;
       if (q.length < 2) return send(res, 200, { models: [] });
-      const hits = t.t.models.filter(m => m.id.toLowerCase().includes(q) || normalise(m.name).includes(q))
+      const hits = t.t.models.filter(m => !m.retirement && (m.id.toLowerCase().includes(q) || normalise(m.name).includes(q)))
         .sort((a, b) => Number(!t.makers.has(a.provider)) - Number(!t.makers.has(b.provider)) || a.id.localeCompare(b.id))
         .slice(0, 25).map(m => ({ id: m.id, name: m.name, maker: t.makers.has(m.provider) }));
       return send(res, 200, { models: hits });
@@ -614,7 +704,13 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/mcp') return handleMcp(req, res);
     if (path === '/api/match-table' && req.method === 'GET') {
-      return send(res, 200, table.current().text, { 'cache-control': 'no-cache' });
+      const current = table.current();
+      const headers = { 'cache-control': 'no-cache' };
+      const t = current.table.t;
+      if (url.searchParams.get('view') === 'credit' && t.modelAliases) {
+        return send(res, 200, { ...t, overlay: t.modelAliases }, headers);
+      }
+      return send(res, 200, current.text, headers);
     }
     if (path === '/api/sightings' && req.method === 'GET') {
       const status = url.searchParams.get('status');
@@ -633,19 +729,7 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/follow/resolve' && req.method === 'POST') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
-      const body = await readJson(req, {}) as { offerRecovery?: Partial<OfferRecovery> } | null;
-      const recovery = body?.offerRecovery;
-      if (recovery !== undefined && (!recovery || typeof recovery.log !== 'string' || typeof recovery.version !== 'number'
-        || !Number.isSafeInteger(recovery.version) || !Array.isArray(recovery.labels)
-        || recovery.labels.some(label => typeof label !== 'string'))) {
-        throw new HttpError(400, 'Offer recovery requires the checked log, version, and model labels.');
-      }
-      try { return send(res, 200, await options.follower.resolveHold(recovery as OfferRecovery | undefined)); }
-      catch (error) {
-        if (error instanceof UnofferedModels) return send(res, 409, { error: error.message, offerRecovery: error.recovery });
-        if (error instanceof StaleOfferRecovery) throw new HttpError(409, error.message);
-        throw error;
-      }
+      return send(res, 200, await options.follower.resolveHold());
     }
     const review = /^\/api\/sightings\/([^/]+)\/review$/.exec(path);
     if (review && req.method === 'POST') return handleReview(decodeURIComponent(review[1]), req, res);
@@ -691,6 +775,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
+    if (path === '/api/credit/correct' && req.method === 'POST') return correctHistoricalCredit(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 1000);
       return send(res, 200, { stamps: await store.listStamps(limit, url.searchParams.get('app') ?? undefined) });
@@ -700,7 +785,7 @@ export function createApp(options: AppOptions) {
 
   return createServer((req, res) => {
     route(req, res).catch(error => {
-      const status = error instanceof AccessError || error instanceof HttpError ? error.status : 500;
+      const status = error instanceof AccessError || error instanceof HttpError ? error.status : error instanceof RetiredModelError ? 409 : 500;
       if (status === 500) console.error(JSON.stringify({ message: 'request failed', error: String(error) }));
       if (!res.headersSent) send(res, status, { error: status === 500 ? 'Internal error.' : error.message });
       else res.end();

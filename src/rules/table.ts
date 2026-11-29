@@ -7,8 +7,13 @@ export interface TableSystem {
   /** Explicit generative-systems collections the product belongs to, e.g. chat-assistants. Informational. */
   sets?: string[];
 }
-export interface TableModel { id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null }
-export interface TableOverlay { label: string; model: string | null; local?: boolean; systems?: string[] }
+export interface Retirement { effectiveOn: string | null; recordedAt: string }
+export interface TableModel {
+  id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null;
+  retirement?: Retirement;
+}
+export interface ModelAlias { label: string; model: string | null; local?: boolean; retirement?: Retirement }
+export interface TableOverlay extends ModelAlias { systems?: string[] }
 export interface ClientFingerprint {
   system: string;
   /** Credit a different system than the one matched (the Claude-family rule: claude-code → claude). */
@@ -32,6 +37,8 @@ export interface MatchTable {
   makers: { id: string; label: string }[];
   models: TableModel[];
   overlay: TableOverlay[];
+  /** Complete alias catalog for credit resolution. Legacy tables carry their aliases in overlay. */
+  modelAliases?: ModelAlias[];
   credit: { templates: Record<string, string>; preferred: string; maxLength: number };
   /** Additive in schema 1: client identification rules, in priority order. */
   clients?: ClientFingerprint[];
@@ -78,10 +85,10 @@ export class Table {
         this.makerModelsByName.get(key)!.push(m);
       }
     }
-    for (const o of t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
+    for (const o of t.modelAliases ?? t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
   }
 
   static load(path: string) { return new Table(JSON.parse(readFileSync(path, 'utf8')) as MatchTable); }
 
-  pickerLabelFor(id: string) { return this.t.overlay.find(o => o.model === id)?.label ?? null; }
+  pickerLabelFor(id: string) { return (this.t.modelAliases ?? this.t.overlay).find(o => o.model === id)?.label ?? null; }
 }

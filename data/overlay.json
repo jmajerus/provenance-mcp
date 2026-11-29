@@ -1,7 +1,7 @@
 {
   "revision": 2,
   "seededFrom": "concept-clusters modules/authoringModelSuggestions.js, 2026-11-27",
-  "note": "Curated layer over models.dev, owned by the central editor once it exists. Each entry maps a picker label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Entries without 'systems' apply to every system.",
+  "note": "Curated layer over models.dev. Each entry maps a credit label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Picker offers come from explicit system assignments or curated lists.",
   "entries": [
     {
       "label": "Composer 2.5",
