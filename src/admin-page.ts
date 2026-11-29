@@ -245,7 +245,7 @@ const toast = (msg, bad) => { const t = $('#toast'); t.textContent = msg; t.clas
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+  if (!res.ok) throw Object.assign(new Error(body.error || ('HTTP ' + res.status)), { details: body });
   return body;
 }
 const showError = (target, message = '') => { target.textContent = message; target.hidden = !message; };
@@ -912,15 +912,36 @@ $('#follow-tick').addEventListener('click', async () => {
   } catch (err) { toast(err.message, true); }
 });
 $('#follow-resolve').addEventListener('click', async () => {
-  if (!confirm('Accept the held change and take the scheme as it is now?')) return;
-  try { await api('/api/follow/resolve', { method: 'POST', body: '{}' }); toast('Hold cleared'); loadStatus(); } catch (err) { toast(err.message, true); }
+  const button = $('#follow-resolve');
+  if (button.dataset.hold !== 'unoffered-models' && !confirm('Accept the current terminology state?')) return;
+  const resolve = (body = {}) => api('/api/follow/resolve', { method: 'POST', body: JSON.stringify(body) });
+  button.disabled = true;
+  try {
+    let repaired = false;
+    try { await resolve(); }
+    catch (err) {
+      const offerRecovery = err.details?.offerRecovery;
+      if (!offerRecovery) throw err;
+      const models = offerRecovery.labels.join(', ');
+      if (!confirm('Accept terminology version ' + offerRecovery.version + '? These models will be temporarily removed from the served match table: '
+        + models + '. To restore them, open Models → By model and assign them to a current system.')) return;
+      await resolve({ offerRecovery });
+      repaired = true;
+    }
+    toast(repaired ? 'Terminology accepted. Reassign the hidden models in Models → By model.' : 'Hold cleared');
+    await loadStatus();
+  } catch (err) { toast(err.message, true); }
+  finally { button.disabled = false; }
 });
 async function loadStatus() {
   const [f, sys, tpl] = await Promise.all([api('/api/follow').catch(e => ({ lastError: e.message })), loadSystems(), api('/api/credit-templates')]);
   const rows = [['Cursor', (f.through ?? '—') + (f.log ? ' (log ' + f.log.slice(0, 8) + '…)' : '')], ['Last tick', when(f.lastTick) || '—'],
     ['Last error', f.lastError || 'none'], ['Hold', f.blocked ? f.blocked.code + ' at ' + f.blocked.at + ': ' + f.blocked.reason : 'none']];
   $('#follow').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
-  $('#follow-resolve').hidden = !f.blocked || f.blocked.code === 'unoffered-models';
+  const resolve = $('#follow-resolve');
+  resolve.hidden = !f.blocked;
+  resolve.dataset.hold = f.blocked?.code || '';
+  resolve.textContent = f.blocked?.code === 'unoffered-models' ? 'Repair picker offers' : 'Accept held change';
   $('#system-rows').replaceChildren(...sys.systems.map(x => el('tr', {}, el('td', { class: 'mono', text: x.slug }), el('td', { text: x.label }),
     el('td', { class: 'mono', text: x.provider || '' }), el('td', { text: (x.sets || []).join(', ') }), el('td', {}, pill(x.status, x.status === 'active' ? 'known' : 'unreviewed')))));
   $('#templates').replaceChildren(...Object.entries(tpl.templates).flatMap(([k, v]) => [el('dt', { class: 'mono', text: k + (k === tpl.preferred ? ' (preferred)' : '') }), el('dd', { text: v })]),

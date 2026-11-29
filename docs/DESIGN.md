@@ -713,7 +713,11 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   and frozen once published, and `scheme-deleted`. The service keeps serving
   the previous table until an operator accepts the current state through
   `POST /api/follow/resolve`. If a snapshot would leave model entries without
-  a picker, the hold names those entries. Update their offers and follow again.
+  a picker, the hold names those entries. If a replacement system is only
+  available in the pending snapshot, use **Repair picker offers** under
+  **Status**. Confirming accepts the checked version and temporarily omits those
+  models from the served match table. Their entries remain in **Models → By model**,
+  where assigning them to a current system restores them to the table.
 - **Progress** goes to `/api/subscribers/provenance-mcp/progress` as a heartbeat.
   The service advances its cursor only after a changed table is published.
   `GET /api/follow` shows the cursor,

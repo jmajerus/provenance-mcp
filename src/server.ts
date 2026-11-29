@@ -9,7 +9,7 @@ import { OfferConflict, REVIEW_STATUSES, SIGHTING_STATUSES, SightingLimiter, sig
   type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
-import { UnofferedModels, type Follower } from './follow.js';
+import { StaleOfferRecovery, UnofferedModels, type Follower, type OfferRecovery } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
 import { N as normalise } from './rules/table.js';
@@ -52,7 +52,7 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.end(text);
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, empty?: Record<string, never>): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -60,6 +60,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
     if (total > MAX_BODY_BYTES) throw new HttpError(413, 'Request body is too large.');
     chunks.push(chunk as Buffer);
   }
+  if (!total && empty) return empty;
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw new HttpError(400, 'Request body is not valid JSON.'); }
 }
@@ -632,9 +633,17 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/follow/resolve' && req.method === 'POST') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
-      try { return send(res, 200, await options.follower.resolveHold()); }
+      const body = await readJson(req, {}) as { offerRecovery?: Partial<OfferRecovery> } | null;
+      const recovery = body?.offerRecovery;
+      if (recovery !== undefined && (!recovery || typeof recovery.log !== 'string' || typeof recovery.version !== 'number'
+        || !Number.isSafeInteger(recovery.version) || !Array.isArray(recovery.labels)
+        || recovery.labels.some(label => typeof label !== 'string'))) {
+        throw new HttpError(400, 'Offer recovery requires the checked log, version, and model labels.');
+      }
+      try { return send(res, 200, await options.follower.resolveHold(recovery as OfferRecovery | undefined)); }
       catch (error) {
-        if (error instanceof UnofferedModels) throw new HttpError(409, error.message);
+        if (error instanceof UnofferedModels) return send(res, 409, { error: error.message, offerRecovery: error.recovery });
+        if (error instanceof StaleOfferRecovery) throw new HttpError(409, error.message);
         throw error;
       }
     }

@@ -17,6 +17,7 @@ interface StateTerm {
 }
 interface StateSet { scheme: string; slug: string; members?: string[] }
 interface Snapshot { log: string; version: number; terms: StateTerm[]; sets?: StateSet[] }
+export interface OfferRecovery { log: string; version: number; labels: string[] }
 interface Change { n: number; kind: string; terms: string[]; before?: { slug?: string; scheme?: string } | null;
   after?: { slug?: string } | null; beforeTerms?: { id: string; slug: string; depth?: number; scheme?: string }[];
   afterTerms?: { id: string; slug: string }[] }
@@ -62,10 +63,12 @@ function holdFor(change: Change, snapshot: Snapshot | null): FollowStatus['block
 }
 
 export class UnofferedModels extends Error {
-  constructor(labels: string[]) {
-    super(`No remaining system offers ${labels.map(label => JSON.stringify(label)).join(', ')}. Update the picker offers, then follow again.`);
+  constructor(readonly recovery: OfferRecovery) {
+    super(`No remaining system offers ${recovery.labels.map(label => JSON.stringify(label)).join(', ')}.`);
   }
 }
+
+export class StaleOfferRecovery extends Error {}
 
 export class Follower {
   private timer: NodeJS.Timeout | null = null;
@@ -84,12 +87,15 @@ export class Follower {
    * After the owner has dealt with a held change (coordinated it, or decided provenance-mcp should take it),
    * accept the current scheme state and clear the hold.
    */
-  resolveHold() {
+  resolveHold(recovery?: OfferRecovery) {
     return this.serialize(async () => {
       const status = await this.status();
       const snap = await this.snapshot();
+      if (recovery && (recovery.log !== snap.log || recovery.version !== snap.version)) {
+        throw new StaleOfferRecovery('Terminology changed. Review the held update again.');
+      }
       const reset = !!status.log && status.log !== snap.log;
-      const accepted = await this.applySnapshot(snap, status, reset);
+      const accepted = await this.applySnapshot(snap, status, reset, recovery?.labels);
       await this.reportProgress(accepted);
       return accepted;
     });
@@ -114,7 +120,7 @@ export class Follower {
     });
   }
 
-  private async buildTable(snapshot: Snapshot | null, checkOffers = false) {
+  private async buildTable(snapshot: Snapshot | null, allowedUnoffered?: string[]) {
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
     let table: MatchTable = snapshot
       ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
@@ -125,9 +131,11 @@ export class Follower {
       const { curated, entries, revision } = overlay;
       const slugs = table.systems.map(x => x.slug);
       const orphans = unoffered(entries, curated, slugs);
-      if (checkOffers && orphans.length) throw new UnofferedModels(orphans.map(e => e.label));
-      // A snapshot from an older release may already contain orphans. Keep the editor available
-      // for repair while withholding those entries from pickers.
+      if (snapshot && allowedUnoffered && orphans.some(e => !allowedUnoffered.includes(e.label))) {
+        throw new UnofferedModels({ log: snapshot.log, version: snapshot.version, labels: orphans.map(e => e.label) });
+      }
+      // A recovery or an older snapshot may leave some entries without offers. Keep their
+      // database rows editable and omit them from the served match table.
       const hidden = new Set(orphans.map(e => e.id));
       table = { ...table,
         overlay: entries.filter(e => !hidden.has(e.id)).map(e => {
@@ -153,8 +161,8 @@ export class Follower {
     return true;
   }
 
-  private async applySnapshot(snapshot: Snapshot, previous: FollowStatus, reset: boolean) {
-    this.publish(await this.buildTable(snapshot, true));
+  private async applySnapshot(snapshot: Snapshot, previous: FollowStatus, reset: boolean, allowedUnoffered: string[] = []) {
+    this.publish(await this.buildTable(snapshot, allowedUnoffered));
     const status: FollowStatus = { ...previous, log: snapshot.log, through: snapshot.version, blocked: null,
       lastTick: new Date().toISOString(), lastError: null };
     await this.opts.store.setValues({
