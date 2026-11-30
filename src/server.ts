@@ -2,12 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
-import { createMcpServer } from './mcp.js';
+import { PER_REQUEST_CLIENT_INFO, createMcpServer } from './mcp.js';
 import { REVIEW_STATUSES, SIGHTING_STATUSES, RetiredModelError, SightingLimiter, modelKey, sightingKey, type ClientSelfReport, type ReviewStatus,
-  type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
+  type ProbeRecord, type Sighting, type SightingSource, type SightingStatus, type StampRecord, type Store } from './store.js';
 import { classifySighting } from './rules/classify.js';
 import { TerminologyClient } from './terminology.js';
 import type { Follower } from './follow.js';
@@ -151,10 +152,11 @@ function calendarDate(value: unknown, field: string): string | null {
   return value;
 }
 
+const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
 /** Keep only what describes the client. Anything else a caller sends is dropped, never stored. */
 export function sanitizeFrame(raw: unknown): Frame {
   const f = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
   const ci = obj(f.clientInfo);
   const turn = obj(obj(f.meta)?.['x-codex-turn-metadata']);
   const oauth = obj(f.oauth);
@@ -202,40 +204,91 @@ export function createApp(options: AppOptions) {
   options.follower?.onTableChanged(() => { reclassifyAll().catch(logFailure('reclassify failed')); });
   reclassifyAll().catch(logFailure('sighting classification failed'));
 
-  /** Every initialize carries clientInfo: record it as a silent check-in. */
+  /**
+   * Record a silent check-in from what the client says about itself: the initialize handshake's clientInfo
+   * (2025-era protocols), or the clientInfo a 2026-07-28 client puts in every request's _meta envelope.
+   * Both pair with probes by user agent; sightings are rate-limited, so per-request reports stay cheap.
+   */
   const checkIn = async (body: unknown, req: IncomingMessage) => {
     for (const message of Array.isArray(body) ? body : [body]) {
       if (!message || typeof message !== 'object') continue;
-      const m = message as { method?: unknown; params?: { clientInfo?: Record<string, unknown> } };
-      const info = m.method === 'initialize' ? m.params?.clientInfo : undefined;
+      const m = message as { method?: unknown; params?: { clientInfo?: unknown; _meta?: Record<string, unknown> } };
+      const handshake = m.method === 'initialize';
+      const raw = handshake ? m.params?.clientInfo : m.params?._meta?.[PER_REQUEST_CLIENT_INFO];
+      const info = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
       if (info && typeof info.name === 'string') {
-        const report = { name: info.name, title: info.title as string | undefined, version: info.version as string | undefined,
-          userAgent: header(req, 'user-agent') ?? null };
+        const report = { name: info.name, title: typeof info.title === 'string' ? info.title : undefined,
+          version: typeof info.version === 'string' ? info.version : undefined, userAgent: header(req, 'user-agent') ?? null };
         // The check-in event itself is kept too (rate-limited with the sighting), for pairing probes.
-        if (await sight(report, 'initialize')) await store.recordCheckIn(report);
+        if (await sight(report, handshake ? 'initialize' : 'request')) await store.recordCheckIn(report);
       }
     }
   };
+
+  /**
+   * One handler for both protocol eras: 2026-07-28 requests (per-request envelope) are served on the modern
+   * path, and 2025-era requests, including initialize, by the SDK's stateless legacy fallback. Each request
+   * gets a fresh server instance, as before.
+   */
+  const mcpHandler = toNodeHandler(createMcpHandler(() => createMcpServer({
+    onProbe: record => {
+      (async () => {
+        await store.recordProbe(record);
+        if (record.client.name) {
+          await sight({ name: record.client.name, title: record.client.title, version: record.client.version,
+            userAgent: record.userAgent }, 'probe');
+        }
+      })().catch(logFailure('probe persistence failed'));
+    },
+  }), { legacy: 'stateless', onerror: logFailure('mcp handler error') }), { onerror: logFailure('mcp adapter error') });
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse) {
     if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed.' }, { allow: 'POST' });
     const body = await readJson(req);
     await checkIn(body, req).catch(logFailure('check-in failed'));
-    const mcp = createMcpServer({
-      onProbe: record => {
-        (async () => {
-          await store.recordProbe(record);
-          if (record.client.name) {
-            await sight({ name: record.client.name, title: record.client.title, version: record.client.version,
-              userAgent: record.userAgent }, 'probe');
-          }
-        })().catch(logFailure('probe persistence failed'));
-      },
-    });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on('close', () => { void transport.close(); void mcp.close(); });
-    await mcp.connect(transport);
-    await transport.handleRequest(req, res, body);
+    await mcpHandler(req, res, body);
+  }
+
+  /**
+   * A probe relayed by another server, for clients this service cannot see directly (stdio). The record is
+   * rebuilt from known fields only: metadata keys but never their values, clientInfo name/title/version, and
+   * no Access assertion, which only a direct request can carry.
+   */
+  async function handleRelayedProbe(req: IncomingMessage, res: ServerResponse) {
+    const body = obj(await readJson(req));
+    const p = obj(body?.probe);
+    if (!body || !p) throw new HttpError(400, 'Body must be { probe, transport, via }.');
+    const transport = body.transport ?? 'stdio';
+    if (transport !== 'stdio' && transport !== 'http') throw new HttpError(400, 'transport must be "stdio" or "http".');
+    const via = clipText(body.via, 64);
+    if (!via) throw new HttpError(400, 'via is required: the relaying server.');
+    const info = (v: unknown) => {
+      const o = obj(v);
+      return o ? { name: clipText(o.name), title: clipText(o.title), version: clipText(o.version) } : null;
+    };
+    const client = info(p.client) ?? { name: null, title: null, version: null };
+    const captured = typeof p.capturedAt === 'string' ? new Date(p.capturedAt) : null;
+    const now = new Date();
+    const record: ProbeRecord = {
+      // A relay forwards at once; a missing, unparsable or future time is replaced by the receipt time.
+      capturedAt: captured && !Number.isNaN(captured.getTime()) && captured <= now ? captured.toISOString() : now.toISOString(),
+      label: clipText(p.label, 100),
+      client,
+      metaKeys: Array.isArray(p.metaKeys)
+        ? [...new Set((p.metaKeys as unknown[]).map(k => clipText(k, 200)).filter((k): k is string => !!k && k !== 'progressToken'))].sort().slice(0, 50)
+        : [],
+      perRequestClientInfo: info(p.perRequestClientInfo),
+      userAgent: clipText(p.userAgent),
+      protocolVersion: clipText(p.protocolVersion, 32),
+      access: null,
+      transport,
+      via,
+    };
+    await store.recordProbe(record);
+    if (client.name) {
+      await sight({ name: client.name, title: client.title, version: client.version, userAgent: record.userAgent }, 'probe');
+    }
+    return send(res, 201, { probe: record });
   }
 
   async function handleStamp(req: IncomingMessage, res: ServerResponse) {
@@ -808,6 +861,7 @@ export function createApp(options: AppOptions) {
         userAgent: body.userAgent ?? null }, 'forward');
       return send(res, s ? 202 : 429, s ? { accepted: true, key: s.key } : { accepted: false, error: 'Rate limited.' });
     }
+    if (path === '/api/probes' && req.method === 'POST') return handleRelayedProbe(req, res);
     if (path === '/api/probes' && req.method === 'GET') {
       const [probes, sightings, reviewed] = await Promise.all([store.listProbes(), store.listSightings(), store.reviewedNames()]);
       const t = table.current().table;

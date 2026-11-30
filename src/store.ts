@@ -8,7 +8,8 @@ import { isOffered } from './offers.js';
  * session id, IP address or request content.
  */
 
-export type SightingSource = 'initialize' | 'probe' | 'forward' | 'stamp';
+/** `request`: the clientInfo a 2026-07-28 client sends in every request's _meta envelope. */
+export type SightingSource = 'initialize' | 'request' | 'probe' | 'forward' | 'stamp';
 /**
  * Review status. Set automatically: 'known' (the match table's client rules recognise it) and
  * 'infrastructure' (a gateway such as the Cloudflare MCP portal, never a client). Set by a reviewer:
@@ -77,6 +78,10 @@ export interface ProbeRecord {
   protocolVersion: string | null;
   /** The Cloudflare Access assertion, reduced to claim names plus non-personal claims. Null when absent. */
   access?: { claimNames: string[]; claims: Record<string, unknown> } | null;
+  /** How the probed client reached its server. Absent on direct probes, which are always http. */
+  transport?: 'http' | 'stdio';
+  /** The server that relayed this probe (POST /api/probes), e.g. concept-clusters. Absent on direct probes. */
+  via?: string | null;
 }
 
 /** One model-overlay entry: a picker label mapped to a models.dev id, or a flagged local exception. */

@@ -1242,7 +1242,9 @@ async function loadProbes() {
       openTab('clients').then(loaded => { if (loaded) fillClientForm(sg.draft, null, p); });
     } }) : null;
     return el('tr', {},
-      el('td', { text: when(p.capturedAt) }), el('td', { text: p.label || '' }), el('td', {}, checkIn),
+      el('td', { text: when(p.capturedAt) }),
+      el('td', {}, p.label || '', p.via ? el('div', { class: 'muted', text: (p.transport || 'http') + ', relayed by ' + p.via }) : null),
+      el('td', {}, checkIn),
       el('td', { class: 'mono', text: p.userAgent || '' }), el('td', { class: 'mono', text: p.metaKeys.join(', ') }),
       el('td', { class: 'mono', text: oauth ? (oauth.client_redirect_uri || oauth.client_id || '') : '—' }),
       el('td', {}, ident), el('td', {}, make));
@@ -1299,7 +1301,8 @@ function showProbeEvidence(probe) {
   let redirectHost;
   try { redirectHost = new URL(oauth?.client_redirect_uri).hostname; } catch {}
   const facts = [
-    ['Captured', when(probe.capturedAt)], ['Client', client.join(' · ')], ['User agent', probe.userAgent],
+    ['Captured', when(probe.capturedAt)], ['Relayed', probe.via ? (probe.transport || 'http') + ' via ' + probe.via : null],
+    ['Client', client.join(' · ')], ['User agent', probe.userAgent],
     ['Metadata keys', probe.metaKeys.join(', ')], ['Redirect host', redirectHost],
   ];
   evidence.replaceChildren(el('strong', { text: probe.label ? 'Probe · ' + probe.label : 'Probe evidence' }),

@@ -12,6 +12,7 @@ import { createApp } from '../src/server.js';
 import { deploymentRecord } from '../src/deployment.js';
 import { pgliteDb } from '../src/db.js';
 import { SightingLimiter, Store } from '../src/store.js';
+import { Client as ModernClient, StreamableHTTPClientTransport as ModernTransport } from '@modelcontextprotocol/client';
 import { PER_REQUEST_CLIENT_INFO, describeAccessAssertion } from '../src/mcp.js';
 
 const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
@@ -67,7 +68,24 @@ test('probe returns the frame and records per-request clientInfo', async () => {
   assert.equal(stored.label, 'harness');
   const s = (await store.getSighting('probe host'));
   assert.ok(s);
-  assert.deepEqual(s.sources, ['probe']);
+  assert.deepEqual(s.sources, ['request', 'probe']);
+});
+
+test('a 2026-07-28 client is identified from the per-request envelope, with no initialize', async () => {
+  const client = new ModernClient({ name: 'Envelope Host', title: 'Envelope', version: '7.1' },
+    { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+  await client.connect(new ModernTransport(new URL(`${base}/mcp`), { requestInit: { headers: { 'user-agent': 'envelope-host/7.1' } } }));
+  const result = await client.callTool({ name: 'probe_mcp_client', arguments: { label: 'modern' } });
+  await client.close();
+  const probe = (result.structuredContent as { probe: Record<string, unknown> }).probe;
+  assert.deepEqual(probe.client, { name: 'Envelope Host', title: 'Envelope', version: '7.1' });
+  assert.equal(probe.protocolVersion, '2026-07-28');
+  assert.equal(probe.userAgent, 'envelope-host/7.1');
+  assert.ok((probe.metaKeys as string[]).includes(PER_REQUEST_CLIENT_INFO));
+  const s = await store.getSighting('envelope host');
+  assert.ok(s);
+  assert.ok(!s.sources.includes('initialize'), 'a modern client never sends initialize');
+  assert.ok(s.sources.includes('request') && s.sources.includes('probe'));
 });
 
 test('stored records carry no user, session or request values', async () => {
@@ -203,4 +221,34 @@ test('limiter caps writes per name and new names per window', () => {
   assert.equal(limiter.allow('a', false, 2), false);
   assert.equal(limiter.allow('b', true, 3), false);
   assert.equal(limiter.allow('b', true, 2000), true);
+});
+
+test('a relayed stdio probe is stored with its relay, keeping keys but never values', async () => {
+  const res = await fetch(`${base}/api/probes`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      transport: 'stdio', via: 'concept-clusters',
+      probe: {
+        capturedAt: new Date().toISOString(), label: 'codex-stdio',
+        client: { name: 'Stdio Host', title: null, version: '3.0', secret: 'x' },
+        metaKeys: ['vendor.turn', 'progressToken'], perRequestClientInfo: null,
+        userAgent: null, protocolVersion: '2025-11-25',
+        access: { claimNames: ['sub'], claims: { aud: 'forged' } }, extra: 'secret-relay-value',
+      },
+    }),
+  });
+  assert.equal(res.status, 201);
+  const stored = (await store.listProbes(1))[0];
+  assert.equal(stored.via, 'concept-clusters');
+  assert.equal(stored.transport, 'stdio');
+  assert.deepEqual(stored.client, { name: 'Stdio Host', title: null, version: '3.0' });
+  assert.deepEqual(stored.metaKeys, ['vendor.turn']);
+  assert.equal(stored.access, null);
+  assert.ok(!JSON.stringify(stored).includes('secret'));
+  assert.deepEqual((await store.getSighting('stdio host'))?.sources, ['probe']);
+
+  for (const body of [{}, { probe: {}, via: '' }, { probe: {}, via: 'cc', transport: 'carrier-pigeon' }]) {
+    const bad = await fetch(`${base}/api/probes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal(bad.status, 400);
+  }
 });

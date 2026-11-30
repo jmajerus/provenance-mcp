@@ -411,11 +411,18 @@ POST /api/stamp
 ## Sightings and check-ins
 
 - **Sources:**
-  - **initialize check-ins.** Every client that connects to provenance-mcp
-    sends `clientInfo` in `initialize`, and the HTTP layer records it
-    silently, with no tool call.
+  - **initialize check-ins.** Every 2025-era client that connects to
+    provenance-mcp sends `clientInfo` in `initialize`, and the HTTP layer
+    records it silently, with no tool call.
+  - **request check-ins.** A 2026-07-28 client sends no `initialize`; it
+    carries `clientInfo` in every request's `_meta` envelope, recorded the
+    same way (source `request`). The v2 server SDK (2026-11-30) serves both
+    eras from one handler.
   - **probes.** `probe_mcp_client` reads the per-request clientInfo
     (`_meta["io.modelcontextprotocol/clientInfo"]`, 2026-07-28 protocol).
+  - **relayed probes** from servers whose clients this service can't see,
+    such as concept-clusters' stdio probe (`POST /api/probes`, marked with
+    `transport` and `via`).
   - **forwarded records** for unidentified clients, from write servers'
     stamp paths (`POST /api/sightings`).
 

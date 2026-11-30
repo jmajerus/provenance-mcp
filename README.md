@@ -18,7 +18,7 @@ applications don't stamp.
 | Route | Purpose |
 |---|---|
 | `GET /` | Public read-only catalog at `https://provenance.majerus.us/`: systems, model aliases and which systems offer them, credit templates, and client identification rules. Nothing on the page changes the catalog. |
-| `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
+| `POST /mcp` | MCP, stateless, on the v2 server SDK: 2026-07-28 clients are served on the per-request envelope, 2025-era clients by the stateless legacy fallback. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize`, and every 2026-07-28 request's envelope clientInfo, is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded from data/overlay.json on first start). Edits take effect at once in the served table. |
 | `GET /api/overlay/export` | The overlay as an overlay.json file, with curated lists and retirement records, for committing back to the repo. |
@@ -43,6 +43,7 @@ applications don't stamp.
 | `GET /api/stamps` | Recent stamp audit rows (`?app=` to filter). |
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
 | `GET /api/probes` | Recent probe records, each with a `suggestion`: the paired initialize check-ins, how the client identifies today, and a draft rule. |
+| `POST /api/probes` | A probe relayed by another server for clients this service can't see directly (stdio): `{probe: ProbeRecord, transport: "stdio" \| "http", via: "<relaying server>"}`. The record is rebuilt from known fields (metadata keys only, clientInfo name/title/version, no Access assertion) and stored with `transport` and `via`; answers `201 {probe}`. |
 | `GET /api/follow` | How far the service has followed `generative-systems`: cursor, last tick, errors, holds. |
 | `POST /api/follow/tick` | Follow now instead of waiting for the 5-minute tick. |
 | `POST /api/follow/resolve` | Accept the scheme's current state after a held change (a system slug change, a scheme deletion). |
