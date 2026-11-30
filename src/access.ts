@@ -4,15 +4,21 @@ import type { IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
+/** Public catalog hostname. The mcp suffix is not part of the name, and the catalog is this host's root, not /mcp. */
+export const PUBLIC_HOST = 'provenance.majerus.us';
+
 export interface RequestAccessConfig {
   teamDomain?: string;
   lanHosts: string[];
+  /** Hostnames whose tunnel has no Access application. Defaults to the public catalog host. */
+  publicHosts?: string[];
 }
 export class AccessError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 export function requestAccessConfig(env: NodeJS.ProcessEnv, lanHosts: string[]): RequestAccessConfig {
-  return { teamDomain: env.ACCESS_TEAM_DOMAIN, lanHosts };
+  return { teamDomain: env.ACCESS_TEAM_DOMAIN, lanHosts,
+    publicHosts: (env.PROVENANCE_PUBLIC_HOSTS ?? PUBLIC_HOST).split(',').map(s => s.trim().toLowerCase()).filter(Boolean) };
 }
 function privatePeer(address = '') {
   const a = address.toLowerCase().replace(/^::ffff:/, '');
@@ -43,9 +49,10 @@ export async function authorizeRequest(req: IncomingMessage, pathname: string, c
   const localHost = host === 'localhost' || privatePeer(host) || config.lanHosts.some(h => h.toLowerCase() === host);
   if (!proxied && localHost && privatePeer(req.socket.remoteAddress)) return { via: 'lan' as const };
   if (token === undefined) {
-    // Through Cloudflare, a missing assertion means Access let the visitor in without signing in (a Bypass
-    // policy): that is the edge's decision, and the visitor may only read.
-    if (proxied) return { via: 'public' as const };
+    // The public catalog has its own hostname, which no Access application covers, so a request that arrives
+    // there has no assertion. The service hostname stays behind Access for the whole host, including /mcp.
+    const publicHost = (config.publicHosts ?? [PUBLIC_HOST]).some(h => h.toLowerCase() === host);
+    if (proxied && publicHost) return { via: 'public' as const };
     throw new AccessError(401, 'Cloudflare Access authentication is required.');
   }
   // A present but empty or repeated assertion is invalid, never a reason to admit a visitor.

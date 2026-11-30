@@ -12,6 +12,7 @@ import { TerminologyClient } from './terminology.js';
 import type { Follower } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
+import { publicPage } from './public-page.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
@@ -657,7 +658,26 @@ export function createApp(options: AppOptions) {
       return void res.end(req.method === 'HEAD' ? undefined : FAVICON);
     }
     const auth = await authorizeRequest(req, path, access, keys);
+    // The catalog at / is the public page on provenance.majerus.us. A visitor there may read it, and nothing else.
+    if (path === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const models = url.searchParams.get('models');
+      const html = publicPage(table.current().table, {
+        showAdmin: auth.via !== 'public',
+        query: url.searchParams.get('q') ?? '',
+        modelView: models === 'retired' || models === 'all' ? models : 'current',
+      });
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+        'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+      });
+      return void res.end(req.method === 'HEAD' ? undefined : html);
+    }
     if (auth.via === 'public') throw new HttpError(403, 'Sign in through Cloudflare Access.');
+    if (path === '/') {
+      res.writeHead(405, { allow: 'GET, HEAD' });
+      return void res.end();
+    }
     // Writes from a browser must come from this origin (the admin page); API clients send no Origin.
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const origin = header(req, 'origin');

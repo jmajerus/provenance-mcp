@@ -17,6 +17,7 @@ applications don't stamp.
 
 | Route | Purpose |
 |---|---|
+| `GET /` | Public read-only catalog at `https://provenance.majerus.us/`: systems, model aliases and which systems offer them, credit templates, and client identification rules. Nothing on the page changes the catalog. |
 | `POST /mcp` | MCP, stateless. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize` is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded from data/overlay.json on first start). Edits take effect at once in the served table. |
@@ -29,7 +30,7 @@ applications don't stamp.
 | `POST /api/clients/preview` | Evaluate a rule draft against a stored probe. Send the rule fields, `probeId`, and optional zero-based `position`. Returns the current and proposed match and the winning rule in each case. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
-| `GET /api/health` | Liveness, plus the match table's `sources`. The only route open without Access. |
+| `GET /api/health` | Liveness, plus the match table's `sources`. Open without Access. |
 | `GET /api/match-table` | The match table in schema 1, with the full credit alias catalog in `overlay`. Request `?schema=2` for explicit picker offers in `overlay` and the complete credit alias catalog in `modelAliases`. |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
@@ -182,8 +183,13 @@ does not replace saved models, notes, or system lists. Use *Export* to commit
 a copy back to the repo. Apps don't keep copies of the table; they query the
 service. Writes from a browser must come from the same origin.
 
-LAN peers are admitted directly. Requests that come through Cloudflare need an
-Access assertion, using the same guard as terminology-mcp.
+LAN peers are admitted directly. The public catalog is a separate hostname,
+`https://provenance.majerus.us/`, with no Access application: the mcp suffix
+is not in the name, and the page is the host's root rather than `/mcp`. The
+tunnel sends that hostname to this service. `https://provenance-mcp.majerus.us`
+stays behind Access for the whole host, including `/mcp`, the same split as
+the sibling servers. A visitor on the public hostname can read the catalog
+and cannot update it.
 
 Only what a client says about itself is stored: name, title, version, user
 agent, and request metadata keys. Nothing about the user or session is stored.
@@ -207,6 +213,7 @@ Environment variables:
 - `PROVENANCE_FOLLOW=off`, which disables following (the overlay from the database still applies);
 - `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;
+- `PROVENANCE_PUBLIC_HOSTS`, the hostnames that serve the catalog without Access, default `provenance.majerus.us`;
 - `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
 

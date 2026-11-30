@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import { request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -102,11 +102,63 @@ test('match table and health are served', async () => {
   assert.equal(table.schema, 1);
 });
 
-test('a request through Cloudflare without an Access assertion only gets health', async () => {
-  const blocked = await fetch(`${base}/api/sightings`, { headers: { 'cf-ray': 'x' } });
-  assert.equal(blocked.status, 403);
-  const health = await fetch(`${base}/api/health`, { headers: { 'cf-ray': 'x' } });
-  assert.equal(health.status, 200);
+function raw(method: string, path: string, headers: Record<string, string>, body?: string) {
+  return new Promise<{ status: number; headers: IncomingHttpHeaders; text: string }>((resolve, reject) => {
+    const url = new URL(path, base);
+    const req = httpRequest({ hostname: '127.0.0.1', port: url.port, path: `${url.pathname}${url.search}`, method, headers }, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+test('a visitor on the public hostname can read the catalog and nothing else', async () => {
+  const tunnel = { host: 'provenance.majerus.us', 'cf-ray': 'x' };
+  const page = await raw('GET', '/', tunnel);
+  assert.equal(page.status, 200);
+  assert.match(String(page.headers['content-type']), /text\/html/);
+  assert.match(String(page.headers['content-security-policy']), /form-action 'self'/);
+  assert.match(page.text, /Claude Opus 5/);
+  assert.match(page.text, /with editorial direction/);
+  assert.match(page.text, /claude\.ai/);
+  assert.match(page.text, /models\.dev snapshot/);
+  assert.match(page.text, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/"/);
+  assert.doesNotMatch(page.text, /href="\/admin"/);
+  assert.doesNotMatch(page.text, /<script/);
+  assert.doesNotMatch(page.text, /method="post"/i);
+  const head = await raw('HEAD', '/', tunnel);
+  assert.equal(head.status, 200);
+  assert.equal(head.text, '');
+  const filtered = await raw('GET', '/?q=opus', tunnel);
+  assert.match(filtered.text, /Claude Opus 5/);
+  assert.match(filtered.text, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/\?q=opus"/);
+  assert.doesNotMatch(filtered.text, /Composer 2\.5/);
+  assert.match((await raw('GET', '/?models=retired', tunnel)).text, /No models in this view/);
+  assert.equal((await raw('POST', '/', tunnel)).status, 403);
+  assert.equal((await raw('GET', '/admin', tunnel)).status, 403);
+  assert.equal((await raw('GET', '/mcp', tunnel)).status, 403);
+  assert.equal((await raw('GET', '/api/sightings', tunnel)).status, 403);
+  assert.equal((await raw('GET', '/api/match-table', tunnel)).status, 403);
+  assert.equal((await raw('POST', '/api/stamp', { ...tunnel, 'content-type': 'application/json' }, '{}')).status, 403);
+  assert.equal((await raw('GET', '/api/health', tunnel)).status, 200);
+});
+
+test('the service hostname still requires Access, including its root', async () => {
+  const mcp = { host: 'provenance-mcp.majerus.us', 'cf-ray': 'x' };
+  assert.equal((await raw('GET', '/', mcp)).status, 401);
+  assert.equal((await raw('GET', '/mcp', mcp)).status, 401);
+  assert.equal((await raw('GET', '/admin', mcp)).status, 401);
+});
+
+test('the catalog on the LAN links to the editor', async () => {
+  const html = await (await fetch(`${base}/`)).text();
+  assert.match(html, /href="\/admin"/);
+  assert.match(html, /Composer 2\.5/);
+  assert.match(html, /Cursor/);
 });
 
 test('Access assertion is reduced to claim names and client claims, never the user', () => {
