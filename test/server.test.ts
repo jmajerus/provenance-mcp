@@ -2,10 +2,14 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/server.js';
+import { deploymentRecord } from '../src/deployment.js';
 import { pgliteDb } from '../src/db.js';
 import { SightingLimiter, Store } from '../src/store.js';
 import { PER_REQUEST_CLIENT_INFO, describeAccessAssertion } from '../src/mcp.js';
@@ -95,11 +99,24 @@ test('forwarded sighting without a name is refused', async () => {
 });
 
 test('match table and health are served', async () => {
-  const health = await (await fetch(`${base}/api/health`)).json() as { ok: boolean; matchTable: { modelsDev: { snapshot: string } } };
+  const health = await (await fetch(`${base}/api/health`)).json() as { ok: boolean; service: string; version: string; deployed: unknown; matchTable: { modelsDev: { snapshot: string } } };
   assert.equal(health.ok, true);
+  assert.equal(health.service, 'provenance-mcp');
+  assert.equal(health.version, '0.1.0');
+  assert.equal(health.deployed, null);
+  assert.deepEqual(await (await fetch(`${base}/health`)).json(), health);
   assert.equal(health.matchTable.modelsDev.snapshot, '2026-11-27');
   const table = await (await fetch(`${base}/api/match-table`)).json() as { schema: number };
   assert.equal(table.schema, 1);
+  const dir = mkdtempSync(join(tmpdir(), 'provenance-deployed-'));
+  try {
+    const file = join(dir, 'deployed.json');
+    const deployed = { branch: 'main', commit: 'a'.repeat(40), at: '2026-11-30T01:46:00.000Z', local: true };
+    writeFileSync(file, JSON.stringify(deployed));
+    assert.deepEqual(await deploymentRecord(file), deployed);
+    writeFileSync(file, '{');
+    assert.equal(await deploymentRecord(file), null);
+  } finally { rmSync(dir, { recursive: true }); }
 });
 
 function raw(method: string, path: string, headers: Record<string, string>, body?: string) {

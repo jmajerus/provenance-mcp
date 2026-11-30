@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { JWTVerifyGetKey } from 'jose';
@@ -13,6 +14,7 @@ import type { Follower } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
 import { publicPage } from './public-page.js';
+import { VERSION, deploymentRecord } from './deployment.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
@@ -41,6 +43,8 @@ export interface AppOptions {
   clientsFilePath?: string;
   /** Test hook: JWKS for Access tokens. */
   keys?: JWTVerifyGetKey;
+  /** deployed.json written by tools/deploy.py. Defaults beside the state directory. */
+  deploymentFile?: string;
 }
 
 class HttpError extends Error {
@@ -644,12 +648,16 @@ export function createApp(options: AppOptions) {
   }
 
   const clientsFile = options.clientsFilePath ?? fileURLToPath(new URL('../data/clients.json', import.meta.url));
+  const deploymentFile = options.deploymentFile ?? join(
+    process.env.PROVENANCE_STATE_DIR ?? (process.env.PROVENANCE_DB ? dirname(process.env.PROVENANCE_DB) : process.cwd()),
+    'deployed.json');
 
   async function route(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
-    if (path === '/api/health' && req.method === 'GET') {
-      return send(res, 200, { ok: true, matchTable: table.current().sources });
+    if ((path === '/api/health' || path === '/health') && req.method === 'GET') {
+      return send(res, 200, { ok: true, service: 'provenance-mcp', version: VERSION,
+        deployed: await deploymentRecord(deploymentFile), matchTable: table.current().sources });
     }
     // The tab icon is public: a browser may fetch it without the Access cookie, and it reveals nothing.
     if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) {

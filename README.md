@@ -30,7 +30,7 @@ applications don't stamp.
 | `POST /api/clients/preview` | Evaluate a rule draft against a stored probe. Send the rule fields, `probeId`, and optional zero-based `position`. Returns the current and proposed match and the winning rule in each case. |
 | `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
-| `GET /api/health` | Liveness, plus the match table's `sources`. Open without Access. |
+| `GET /api/health`, `GET /health` | Liveness, the software `version`, the `deployed` record (branch, commit, time), and the match table's `sources`. Open without Access. |
 | `GET /api/match-table` | The match table in schema 1, with the full credit alias catalog in `overlay`. Request `?schema=2` for explicit picker offers in `overlay` and the complete credit alias catalog in `modelAliases`. |
 | `GET /api/sightings` | The client sightings queue (`?status=` to filter). |
 | `POST /api/sightings/{key}/review` | A reviewer's decision: `{status: "newSystem" \| "altLabel" \| "ignored" \| "unreviewed", system?, note?}`. `altLabel` names the existing system slug. |
