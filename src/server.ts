@@ -408,15 +408,25 @@ export function createApp(options: AppOptions) {
   /**
    * Identify the client only, for calls that write nothing (e.g. CC's agent reviews). No stamp row; an
    * unidentified client name still feeds the sightings queue.
+   *
+   * observe: false re-asks about a frame already seen once (a caller replaying a stored stamp). It is not a
+   * fresh sighting, so nothing is recorded, and an unidentified answer carries the name's sighting status so
+   * the caller can stop asking about a name a reviewer marked ignored or infrastructure.
    */
   async function handleIdentify(req: IncomingMessage, res: ServerResponse) {
     const body = await readJson(req) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
+    if (body.observe !== undefined && typeof body.observe !== 'boolean') throw new HttpError(400, 'observe must be a boolean.');
     const frame = sanitizeFrame(body.frame);
     const client = identify(table.current().table, frame, await store.reviewedNames());
-    if (!client.system && frame.clientInfo?.name) {
+    const name = frame.clientInfo?.name;
+    if (!client.system && name) {
+      if (body.observe === false) {
+        const sighting = await store.getSighting(sightingKey(name));
+        return send(res, 200, { client, ...(sighting ? { sighting: { status: sighting.status } } : {}) });
+      }
       try {
-        await sight({ name: frame.clientInfo.name, title: frame.clientInfo.title ?? null, version: frame.clientInfo.version ?? null,
+        await sight({ name, title: frame.clientInfo?.title ?? null, version: frame.clientInfo?.version ?? null,
           userAgent: frame.userAgent ?? null }, 'stamp');
       } catch (error) { console.error(JSON.stringify({ message: 'sighting failed', error: String(error) })); }
     }
