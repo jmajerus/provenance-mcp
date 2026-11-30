@@ -78,8 +78,9 @@ function offersByLabel(table: Table): Map<string, string[]> {
 
 function makerOfAlias(table: Table, alias: ModelAlias): string | null {
   if (!alias.model) return null;
-  const id = table.makerOf(table.modelsById.get(alias.model.toLowerCase()));
-  return id ? table.makers.get(id) ?? id : null;
+  const row = table.modelsById.get(alias.model.toLowerCase());
+  if (!row || !table.makers.has(row.provider)) return null;
+  return table.makers.get(row.provider) ?? row.provider;
 }
 
 function catalogPath(view: PublicPageOptions['modelView'], query: string): string {
