@@ -41,6 +41,13 @@ const ids = async () => new Map((await store.listOverlay()).map(e => [e.label, e
 type Offers = { mode: string; offered: number[]; suggested: number[] | null; system: { makerLabel: string | null } };
 const offers = async (slug: string) => await (await call('GET', `/api/offers/${slug}`)).json() as Offers;
 
+test('MAI models keep Microsoft as their maker and a Copilot copy of another company does not', () => {
+  const mai = table.t.models.find(m => m.id === 'github-copilot/mai-code-2');
+  assert.equal(table.makerOf(mai), 'microsoft');
+  assert.equal(table.makerOf(table.t.models.find(m => m.id === 'github-copilot/claude-sonnet-5')), null);
+  assert.equal(table.makers.get('microsoft'), 'Microsoft');
+});
+
 test('a copied model list matches labels and ids, and leaves unknown names unmatched', () => {
   const entries = [
     { id: 1, label: 'Grok 4.5', model: 'xai/grok-4.5' },
@@ -156,12 +163,13 @@ test('saving an unscoped alias does not offer it to any picker', async () => {
 test('an imported list matches catalog entries and does not save them', async () => {
   const empty = await call('POST', '/api/offers/match', { text: '   ' });
   assert.equal(empty.status, 400);
-  const res = await call('POST', '/api/offers/match', { text: 'Claude Haiku 4.5\nGPT-5.3-Codex\nNot a model\n' });
+  const before = (await offers('copilot')).offered.length;
+  const res = await call('POST', '/api/offers/match', { text: 'Claude Haiku 4.5\nGPT-5.3-Codex\nMAI Code 2\nNot a model\n' });
   assert.equal(res.status, 200);
   const body = await res.json() as { matched: { label: string }[]; unmatched: string[] };
-  assert.deepEqual(body.matched.map(hit => hit.label), ['Claude Haiku 4.5', 'Codex 5.3']);
+  assert.deepEqual(body.matched.map(hit => hit.label), ['Claude Haiku 4.5', 'Codex 5.3', 'MAI Code 2']);
   assert.deepEqual(body.unmatched, ['Not a model']);
-  assert.equal((await offers('copilot')).offered.length, 0);
+  assert.equal((await offers('copilot')).offered.length, before);
 });
 
 test('offers input is validated', async () => {

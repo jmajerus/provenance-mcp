@@ -10,6 +10,8 @@ export interface TableSystem {
 export interface Retirement { effectiveOn: string | null; recordedAt: string }
 export interface TableModel {
   id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null;
+  /** models.dev lab id when this row is a provider's copy, e.g. microsoft/mai-code-2 on a github-copilot row. */
+  canonical?: string;
   retirement?: Retirement;
 }
 export interface ModelAlias { label: string; model: string | null; local?: boolean; localModel?: string | null; retirement?: Retirement }
@@ -101,13 +103,31 @@ export class Table {
       const bare = m.id.slice(m.id.indexOf('/') + 1).toLowerCase();
       if (!this.modelsByBareId.has(bare)) this.modelsByBareId.set(bare, []);
       this.modelsByBareId.get(bare)!.push(m);
-      if (this.makers.has(m.provider)) {
-        const key = N(m.name);
-        if (!this.makerModelsByName.has(key)) this.makerModelsByName.set(key, []);
-        this.makerModelsByName.get(key)!.push(m);
-      }
+    }
+    for (const m of t.models) {
+      if (!this.makerOf(m)) continue;
+      const key = N(m.name);
+      if (!this.makerModelsByName.has(key)) this.makerModelsByName.set(key, []);
+      this.makerModelsByName.get(key)!.push(m);
     }
     for (const o of t.modelAliases ?? t.overlay) if (!this.overlayByLabel.has(N(o.label))) this.overlayByLabel.set(N(o.label), o);
+  }
+
+  /**
+   * The maker of a models.dev row. A census provider's own row uses that provider. A reseller copy uses the
+   * lab in `canonical` when that lab is a maker and this snapshot has no first-party row for it, as with
+   * Microsoft's MAI models, which exist only as github-copilot rows. A copy of a company that has its own
+   * catalog stays without a maker, so the first-party row remains the one a bare id resolves to.
+   */
+  makerOf(row: TableModel | null | undefined): string | null {
+    if (!row) return null;
+    if (this.makers.has(row.provider)) return row.provider;
+    const slash = row.canonical?.indexOf('/') ?? -1;
+    const lab = slash > 0 ? row.canonical!.slice(0, slash) : null;
+    if (!lab || !this.makers.has(lab)) return null;
+    const origin = this.modelsById.get(row.canonical!.toLowerCase());
+    if (origin?.provider === lab) return null;
+    return lab;
   }
 
   /** The models.dev maker id for a generative-systems provider, or null when the provider is unmapped. */

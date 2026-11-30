@@ -13,7 +13,7 @@
    "asOf": "2026-11-27"
   },
   "overlay": {
-   "revision": 3
+   "revision": 4
   }
  },
  "providers": [
@@ -611,6 +611,10 @@
   {
    "id": "deepseek",
    "label": "DeepSeek"
+  },
+  {
+   "id": "microsoft",
+   "label": "Microsoft"
   }
  ],
  "crosswalk": [
@@ -645,6 +649,10 @@
   {
    "provider": "deepseek",
    "maker": "deepseek"
+  },
+  {
+   "provider": "microsoft",
+   "maker": "microsoft"
   }
  ],
  "models": [
@@ -15652,17 +15660,20 @@
   {
    "id": "github-copilot/mai-code-1.1-flash",
    "provider": "github-copilot",
-   "name": "MAI-Code-1.1-Flash"
+   "name": "MAI-Code-1.1-Flash",
+   "canonical": "microsoft/mai-code-1.1-flash"
   },
   {
    "id": "github-copilot/mai-code-2",
    "provider": "github-copilot",
-   "name": "MAI Code 2"
+   "name": "MAI Code 2",
+   "canonical": "microsoft/mai-code-2"
   },
   {
    "id": "github-copilot/mai-code-2-flash",
    "provider": "github-copilot",
-   "name": "MAI Code 2 Flash"
+   "name": "MAI Code 2 Flash",
+   "canonical": "microsoft/mai-code-2-flash"
   },
   {
    "id": "gitlab/duo-chat-fable-5",
@@ -52378,6 +52389,30 @@
    "systems": [
     "zcode"
    ]
+  },
+  {
+   "label": "MAI-Code-1.1-Flash",
+   "model": "github-copilot/mai-code-1.1-flash",
+   "systems": [
+    "copilot",
+    "copilot-cli"
+   ]
+  },
+  {
+   "label": "MAI Code 2",
+   "model": "github-copilot/mai-code-2",
+   "systems": [
+    "copilot",
+    "copilot-cli"
+   ]
+  },
+  {
+   "label": "MAI Code 2 Flash",
+   "model": "github-copilot/mai-code-2-flash",
+   "systems": [
+    "copilot",
+    "copilot-cli"
+   ]
   }
  ],
  "modelAliases": [
@@ -52831,6 +52866,18 @@
   {
    "label": "GLM-5V-Turbo",
    "model": "zai/glm-5v-turbo"
+  },
+  {
+   "label": "MAI-Code-1.1-Flash",
+   "model": "github-copilot/mai-code-1.1-flash"
+  },
+  {
+   "label": "MAI Code 2",
+   "model": "github-copilot/mai-code-2"
+  },
+  {
+   "label": "MAI Code 2 Flash",
+   "model": "github-copilot/mai-code-2-flash"
   }
  ],
  "credit": {

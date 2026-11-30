@@ -76,7 +76,7 @@ function modelOut(table: Table, row: TableModel | null, match: ModelMatch, writt
   local = false, label: string | null = null): Resolution['model'] {
   if (!row) return { id: null, name: null, maker: null, makerLabel: null, pickerLabel: label, local, written, match };
   // status (deprecated or null) is not read: a retired model keeps its maker.
-  const maker = table.makers.has(row.provider) ? row.provider : null;
+  const maker = table.makerOf(row);
   return { id: row.id, name: row.name, maker, makerLabel: maker ? table.makers.get(maker) ?? null : null,
     pickerLabel: table.pickerLabelFor(row.id), local: false, written, match, ...(row.retirement ? { retirement: row.retirement } : {}) };
 }
@@ -98,6 +98,11 @@ function resolveModel(table: Table, written: string | null, systemLabel: string 
   if (bare?.length) {
     const makers = bare.filter(m => table.makers.has(m.provider));
     if (makers.length === 1) return modelOut(table, makers[0], 'modelId', w);
+    if (!makers.length) {
+      const adopted = bare.filter(m => table.makerOf(m));
+      if (adopted.length === 1) return modelOut(table, adopted[0], 'modelId', w);
+      if (adopted.length > 1) { warnings.push('bareIdAmbiguous'); return modelOut(table, null, 'unresolved', w); }
+    }
     warnings.push(makers.length > 1 ? 'bareIdAmbiguous' : 'bareIdNoMaker');
     return modelOut(table, null, 'unresolved', w);
   }

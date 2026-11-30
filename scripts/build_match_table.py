@@ -94,15 +94,21 @@ def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients
     systems.sort(key=lambda s: s["slug"])
 
     maker_ids, crosswalk = makers_from(makers_doc, snapshot_date)
-    missing = [m for m in maker_ids if m not in models_dev]
+    provider_labels = {p["slug"]: p["label"] for p in providers}
+    # A maker may be a generative-systems provider with no models.dev catalog of its own. Microsoft is
+    # that case here: MAI rows live under github-copilot and name Microsoft in canonical_model_id.
+    missing = [m for m in maker_ids if m not in models_dev and m not in provider_labels]
     if missing:
-        raise SystemExit(f"makers missing from models.dev: {missing}")
+        raise SystemExit(f"makers missing from models.dev and from generative-systems providers: {missing}")
     models = []
     for pid in sorted(models_dev):
         prov = models_dev[pid]
         for mid in sorted(prov.get("models", {})):
             row = prov["models"][mid]
             entry = {"id": f"{pid}/{mid}", "provider": pid, "name": row.get("name") or mid}
+            canon = row.get("canonical_model_id")
+            if isinstance(canon, str) and canon:
+                entry["canonical"] = canon
             if pid in maker_ids:
                 entry.update({"family": row.get("family"), "released": row.get("release_date"),
                               "status": row.get("status")})
@@ -177,7 +183,7 @@ def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients
         },
         "providers": providers,
         "systems": systems,
-        "makers": [{"id": m, "label": models_dev[m]["name"]} for m in maker_ids],
+        "makers": [{"id": m, "label": models_dev[m]["name"] if m in models_dev else provider_labels[m]} for m in maker_ids],
         "crosswalk": crosswalk,
         "models": models,
         "overlay": out_overlay,

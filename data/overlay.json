@@ -1,7 +1,7 @@
 {
-  "revision": 3,
+  "revision": 4,
   "seededFrom": "concept-clusters modules/authoringModelSuggestions.js, 2026-11-27",
-  "note": "Curated layer over models.dev. Each entry maps a credit label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Picker offers come from explicit system assignments. Entries added in revision 3 were retrieved from the 2026-11-27 models.dev snapshot: each originator's own non-deprecated chat and code models, assigned to the systems whose provider crosswalks to that originator. Moving aliases, embeddings, and image, video, and speech models were left out.",
+  "note": "Curated layer over models.dev. Each entry maps a credit label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Picker offers come from explicit system assignments. Entries added in revision 3 were retrieved from the 2026-11-27 models.dev snapshot: each originator's own non-deprecated chat and code models, assigned to the systems whose provider crosswalks to that originator. Moving aliases, embeddings, and image, video, and speech models were left out. Revision 4 adds Microsoft's MAI coding models. This snapshot lists them only under github-copilot, with canonical ids microsoft/mai-*, and Copilot and Copilot CLI offer them.",
   "entries": [
     {
       "label": "Composer 2.5",
@@ -906,6 +906,24 @@
       "systems": [
         "zcode"
       ]
+    },
+    {
+      "label": "MAI-Code-1.1-Flash",
+      "model": "github-copilot/mai-code-1.1-flash",
+      "systems": ["copilot", "copilot-cli"],
+      "note": "Microsoft AI. The snapshot row is github-copilot/mai-code-1.1-flash; the canonical id is microsoft/mai-code-1.1-flash."
+    },
+    {
+      "label": "MAI Code 2",
+      "model": "github-copilot/mai-code-2",
+      "systems": ["copilot", "copilot-cli"],
+      "note": "Microsoft AI. The snapshot row is github-copilot/mai-code-2; the canonical id is microsoft/mai-code-2."
+    },
+    {
+      "label": "MAI Code 2 Flash",
+      "model": "github-copilot/mai-code-2-flash",
+      "systems": ["copilot", "copilot-cli"],
+      "note": "Microsoft AI. The snapshot row is github-copilot/mai-code-2-flash; the canonical id is microsoft/mai-code-2-flash."
     }
   ]
 }

@@ -163,6 +163,13 @@ for the models.dev snapshot the table was built from:
   concerns. A deprecated model keeps its maker. A provider is omitted only
   when the rows under its id are not that company's models, as with a
   reseller catalog: those qualified ids resolve with `maker: null`.
+  A maker may also be a generative-systems provider that has no models.dev
+  catalog of its own. Microsoft is that case in the 2026-11-27 snapshot.
+  MAI is Microsoft AI. The rows are `github-copilot/mai-code-*`, and
+  `canonical` is `microsoft/mai-*`. There is no first-party row, so those
+  copies keep Microsoft as their maker. A reseller copy of a company that
+  does have its own catalog stays `maker: null`, and the bare id still
+  resolves to the first-party row.
 
 The slugs differ (for example `z-ai` vs `zai`) and overlap only partly.
 `crosswalk` maps a provider slug to a census id, and it lists the pairs whose

@@ -35,7 +35,7 @@ async function main() {
     local?: boolean; localModel?: string; systems?: string[]; note?: string }[]; curated?: Record<string, string[]>; retirements?: ModelRetirement[] };
   const overlaySeed = seed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, localModel: e.localModel,
     systems: e.systems ?? [], note: e.note ?? null }));
-  const catalogBackfill = '2026-11-29-originator-models';
+  const catalogBackfill = '2026-11-29-microsoft-mai';
   if (!(await store.overlaySeeded())) {
     await store.seedOverlay(overlaySeed, seed.revision, seed.curated ?? {}, seed.retirements ?? []);
     await store.setValue('overlay.catalogBackfill', catalogBackfill);

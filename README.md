@@ -147,8 +147,9 @@ through the server's Access hostname.
   - *By system* shows recorded offers or **Availability unknown**. Edit an
     offer list by vendor or by individual model. The editor shows the
     system’s provider and existing choices by default. Search all models
-    or show other vendors to add more. **Import list** reads a text file of
+    or show other vendors to add more.     **Import list** reads a text file of
     model names and adds the catalog entries it recognizes to the draft.
+    Names with no catalog entry stay on an Unmatched card.
     **Review offer list** shows
     current offers alongside new provider suggestions. Include or remove
     individual models and review the planned additions and removals before
@@ -231,7 +232,9 @@ from terminology-mcp's `/api/state`, a models.dev `api.json`,
 [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
 The census `asOf` must match the snapshot date. Deprecated models keep their
 maker. A provider is left out of the census only when the rows under its id
-are not that company's own models.
+are not that company's own models. Microsoft is in the census without a
+models.dev catalog: MAI models are listed under GitHub Copilot and keep
+Microsoft through their canonical id.
 
 ## Contributors
 

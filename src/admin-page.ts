@@ -199,7 +199,6 @@ export const ADMIN_PAGE = `<!doctype html>
       <div id="offer-content" hidden>
         <p class="help" id="offer-mode-help"></p>
         <div id="offer-change-summary" role="status" hidden></div>
-        <p class="help" id="offer-import-note" hidden></p>
         <label id="offer-removed-on-field" hidden>Effective removal date (optional)
           <input id="offer-removed-on" type="date">
         </label>
@@ -642,7 +641,7 @@ function makerGroups(entries) {
   for (const e of entries) if (e.model && !byWord.has(firstWord(e.label))) byWord.set(firstWord(e.label), e.model.split('/')[0]);
   const groups = new Map();
   for (const e of entries) {
-    const id = e.model ? e.model.split('/')[0] : byWord.get(firstWord(e.label));
+    const id = e.maker || (e.model ? e.model.split('/')[0] : byWord.get(firstWord(e.label)));
     const g = id ? (makers.get(id) || id) : 'Other local exceptions';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(e);
@@ -789,6 +788,13 @@ function renderCustomOffers(st) {
   }
   return groups;
 }
+function renderUnmatchedCard(names) {
+  const count = names.length + (names.length === 1 ? ' name' : ' names');
+  const rows = names.map(name => el('li', { class: 'picker-model' }, el('div', {}, el('strong', { text: name }))));
+  return el('div', { class: 'picker-option' },
+    el('div', { class: 'picker-option-head' }, el('div', {}, el('strong', { text: 'Unmatched' }), el('small', { class: 'muted', text: count }))),
+    el('ul', { class: 'picker-models' }, ...rows));
+}
 function updateReviewSelection() {
   const st = offerState;
   const buttons = [...document.querySelectorAll('#offer-suggestions button[data-model-id]')];
@@ -843,18 +849,21 @@ function renderOffers() {
   $('#offer-apply-suggestions').hidden = $('#offer-close-suggestions').hidden = !reviewing;
   $('#offer-search-field').hidden = reviewing || !custom;
   $('#offer-import').hidden = reviewing || !custom;
-  const missed = st.importUnmatched ?? [];
-  const importNote = $('#offer-import-note');
-  importNote.hidden = reviewing || !custom || !missed.length;
-  importNote.textContent = missed.length ? 'No catalog entry for ' + missed.join(', ') + '.' : '';
   $('#offer-catalog-toggle').hidden = true;
   $('#offer-bulk').hidden = reviewing || !custom;
   $('#offer-options').hidden = !!reviewing;
   $('#offer-suggestions').hidden = !reviewing;
   if (reviewing) {
     renderOfferReview(st);
+  } else if (custom) {
+    const q = $('#offer-search').value.trim().toLowerCase();
+    const missed = (st.importUnmatched ?? []).filter(name => !q || includesText(q, name, 'unmatched'));
+    const nodes = renderCustomOffers(st);
+    if (missed.length && nodes.length === 1 && nodes[0].tagName === 'P') nodes.length = 0;
+    if (missed.length) nodes.push(renderUnmatchedCard(missed));
+    $('#offer-options').replaceChildren(...nodes);
   } else {
-    $('#offer-options').replaceChildren(...(custom ? renderCustomOffers(st) : renderRecordedOffers(st)));
+    $('#offer-options').replaceChildren(...renderRecordedOffers(st));
   }
   updateOfferStatus();
 }

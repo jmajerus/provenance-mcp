@@ -703,12 +703,14 @@ export function createApp(options: AppOptions) {
     }
     if (path === '/api/overlay' && req.method === 'GET') {
       const [entries, curated, retirements] = await Promise.all([store.listOverlay(), store.listCurated(), store.listRetirements()]);
-      const slugs = table.current().table.t.systems.map(x => x.slug);
+      const t = table.current().table;
+      const slugs = t.t.systems.map(x => x.slug);
       return send(res, 200, { revision: await store.overlayRevision(),
         curated: Object.fromEntries([...curated].map(([k, v]) => [k, [...v]])),
         entries: entries.map(e => {
           const retirement = retirements.get(modelKey(e));
-          return { ...e, ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
+          const maker = t.makerOf(e.model ? t.modelsById.get(e.model.toLowerCase()) : null);
+          return { ...e, ...(maker ? { maker } : {}), ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
         }) });
     }
     if (path === '/api/offers/match' && req.method === 'POST') return matchOffers(req, res);
