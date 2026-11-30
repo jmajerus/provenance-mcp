@@ -46,6 +46,8 @@ test('a client named by a system slug or label identifies it without a rule', ()
   assert.equal(systemByName(table, 'Continue.dev'), undefined, 'alternative labels are written names, not client ids');
   const byName = identify(table, { clientInfo: { name: 'perplexity' } });
   assert.deepEqual([byName.system, byName.via], ['perplexity', 'systemName']);
+  const vscodeAgent = identify(table, { clientInfo: { name: 'vscode-agent-host', version: '1.148.0' } });
+  assert.deepEqual([vscodeAgent.matched, vscodeAgent.system, vscodeAgent.via], ['copilot', 'copilot', 'clientInfo']);
   const ruled = identify(table, { clientInfo: { name: 'claude-code' } });
   assert.deepEqual([ruled.matched, ruled.system, ruled.via], ['claude-code', 'claude', 'clientInfo'], 'a table rule outranks the name');
   const reviewed = identify(table, { clientInfo: { name: 'perplexity' } }, new Map([['perplexity', 'grok']]));

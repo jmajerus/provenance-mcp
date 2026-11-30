@@ -1,0 +1,6 @@
+Anthropic: Claude Haiku 4.5 and 5.5, Opus 4.8, Opus 4.8 fast mode, Opus 5.5, Fable 5, 5.1, and 5.2, Sonnet 4.6, 5, and 5.5
+OpenAI: GPT-5.3-Codex, GPT-5.6 Luna and Sol, GPT-6 Astra, Luna, and Sol, GPT-6.1 Terra, GPT-6.2 Astra and Sol
+Google: Gemini 3.8 Flash, Gemini 4 Argon, Carbon, Hydrogen, and Neon
+Microsoft: MAI-Code-1.1-Flash, MAI Code 2, and MAI Code 2 Flash
+xAI: Grok 4.5, 4.6, and 4.7
+Moonshot: Kimi K3
