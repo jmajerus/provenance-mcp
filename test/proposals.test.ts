@@ -119,6 +119,34 @@ test('an altLabel review makes that client name identify the system in stamps', 
   assert.equal(tableRule.client.via, 'clientInfo', 'table rules still come first');
 });
 
+test('identify with observe: false records no sighting and reports how a reviewer settled the name', async () => {
+  const ask = async (name: string, extra: object = {}) =>
+    await (await post('/api/identify', { frame: { clientInfo: { name } }, ...extra })).json() as
+      { client: { system: string | null }; sighting?: { status: string } };
+
+  const unseen = await ask('replayed-agent', { observe: false });
+  assert.equal(unseen.client.system, null);
+  assert.equal(unseen.sighting, undefined, 'a name never sighted has no status');
+  assert.equal(await store.getSighting('replayed-agent'), null, 'observe: false is not a sighting');
+
+  await ask('replayed-agent');
+  const counted = (await store.getSighting('replayed-agent'))!.count;
+  const settled = await ask('replayed-agent', { observe: false });
+  assert.deepEqual(settled.sighting, { status: 'unreviewed' });
+  assert.equal((await store.getSighting('replayed-agent'))!.count, counted, 'the count is unchanged');
+
+  await post('/api/sightings/replayed-agent/review', { status: 'ignored' });
+  assert.deepEqual((await ask('replayed-agent', { observe: false })).sighting, { status: 'ignored' });
+
+  await post('/api/sightings/replayed-agent/review', { status: 'altLabel', system: 'copilot' });
+  const known = await ask('replayed-agent', { observe: false });
+  assert.equal(known.client.system, 'copilot');
+  assert.equal(known.sighting, undefined, 'an identified client needs no status');
+
+  const bad = await post('/api/identify', { frame: {}, observe: 'no' });
+  assert.equal(bad.status, 400);
+});
+
 test('evidence stays under terminology-mcp\'s 4 KiB limit for a long-lived sighting', () => {
   const many = (prefix: string) => Array.from({ length: 20 }, (_, i) => `${prefix}-${i}-${'x'.repeat(180)}`);
   const s = { key: 'busy', names: many('name'), titles: many('title'), versions: many('v'), userAgents: many('ua'),

@@ -389,7 +389,11 @@ POST /api/stamp
   sighting.
 - **Identify only:** `POST /api/identify {frame}` returns `{client}` for calls
   that write nothing, such as CC's agent reviews. It writes no stamp row,
-  though an unidentified client name still becomes a sighting.
+  though an unidentified client name still becomes a sighting. With
+  `observe: false` (a caller replaying a stamp it stored as unidentified) it
+  records no sighting, and an unidentified answer adds `sighting: {status}`
+  when the name has one. CC stops replaying a name whose status is `ignored`
+  or `infrastructure`.
 - **`changed: false`** means the returned provenance is exactly the one
   sent, or `{}` when none was sent, so an app can skip storing it.
 - **The service is pure for the document.** The app stores the returned
