@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
 import { editorView, type EditOptions } from '../src/rules/edit.js';
 import type { Provenance } from '../src/rules/collaboration.js';
-import { memoryKey, renderEditor, renderFacts } from '../src/elements/provenance-editor.js';
+import { NO_PREVIEW, memoryKey, renderEditor, renderFacts, renderUnavailable } from '../src/elements/provenance-editor.js';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
@@ -63,6 +63,9 @@ test('names are escaped, and the facts mark a preview or a refusal', () => {
   assert.match(renderEditor(view({ collaboration: 'human', contributors: ['<b>Jane</b>'] })), /&lt;b&gt;Jane&lt;\/b&gt;/);
   assert.match(renderFacts({ creditLine: 'B', summary: 'S' }, { preview: true }), /current \(preview, unsaved\):.*byline \(derived; preview, unsaved\)/);
   assert.match(renderFacts({ creditLine: 'B' }, { error: 'No.' }), /role="alert"><span class="label">not saved as asked:<\/span> No\./);
+  assert.match(renderFacts({ creditLine: 'B' }, { note: NO_PREVIEW }), /role="status">No preview: the provenance service didn&#39;t answer/);
+  assert.match(renderUnavailable(), /data-unavailable>The provenance service didn&#39;t answer.*<slot name="unavailable"><\/slot>/s);
+  assert.match(renderUnavailable('Down; byline below.'), /data-unavailable>Down; byline below\.<\/p>/);
   assert.equal(memoryKey({ system: { slug: 'claude-code' }, family: [{ slug: 'claude' }, { slug: 'claude-code' }] }), 'claude');
   assert.equal(memoryKey({ system: { slug: 'cursor' }, family: [] }), 'cursor');
 });

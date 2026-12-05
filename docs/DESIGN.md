@@ -351,10 +351,19 @@ An app adds three things, and keeps the browser talking only to itself:
    app stores the returned provenance, or shows the refusal.
 
 The element is form-associated: it posts under its `name` in its form, or in
-the form its `form` attribute names. While the preview finds an edit refused,
-the element is invalid, so the form can't be sent with it. Its shadow DOM keeps
+the form its `form` attribute names, and only once the person has changed
+something. An untouched editor posts nothing, so saving the rest of a form
+never needs the service. While the preview finds an edit refused, the element
+is invalid, so the form can't be sent with it.
+
+**When the service doesn't answer, nothing is blocked.** With no first view the
+element shows `unavailable-message` and its `unavailable` slot (the app's
+read-only byline, say) and posts nothing. A preview that gets no answer says
+so and leaves the form valid; the change still posts, and the app saves the
+rest of the form even if the service is still down at Save, keeping the stored
+provenance and saying the provenance change wasn't saved. Its shadow DOM keeps
 a host page's form styles out. Slots: `intro` above the rows, `notes` below
-them. `no-name-message` explains, in the app's words, why no one can be
+them, `unavailable` in place of the editor when the service is down. `no-name-message` explains, in the app's words, why no one can be
 credited as you; `storage-key` names its "use last" memory.
 
 "Use last": on submit the element remembers, per drafting client (its family
