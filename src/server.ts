@@ -30,6 +30,9 @@ import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
 import { isOffered, matchOfferImport, servedSystems, suggestOffers } from './offers.js';
 
+/** The editor element, served as it is (DESIGN.md, "Editor element"). */
+const EDITOR_ELEMENT = readFileSync(fileURLToPath(new URL('./elements/provenance-editor.js', import.meta.url)), 'utf8');
+
 export const MAX_BODY_BYTES = 1_000_000;
 
 export interface AppOptions {
@@ -777,6 +780,12 @@ export function createApp(options: AppOptions) {
         deployed: await deploymentRecord(deploymentFile), matchTable: table.current().sources });
     }
     // The tab icon is public: a browser may fetch it without the Access cookie, and it reveals nothing.
+    if (path === '/elements/provenance-editor.js' && (req.method === 'GET' || req.method === 'HEAD')) {
+      // The editor element (DESIGN.md, "Editor element"). Apps serve it from their own origin, proxied.
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff' });
+      return void res.end(req.method === 'HEAD' ? undefined : EDITOR_ELEMENT);
+    }
     if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) {
       res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400',
         'x-content-type-options': 'nosniff' });

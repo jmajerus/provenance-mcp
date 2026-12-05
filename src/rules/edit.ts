@@ -98,8 +98,8 @@ function compose(table: Table, slug: string, model: string, tiers: { reasoning: 
   return compact(table, { name: label, model: resolve(table, { name: label, model }).model.id ?? model, ...tiers });
 }
 
-/** A row's model as the picker shows it. */
-const rowModel = (table: Table, c: Contributor) => modelDisplay(table, c) ?? '';
+/** A row's model as the picker offers it: its catalog label ("Claude Opus 5"), else as the byline shows it. */
+const rowModel = (table: Table, c: Contributor) => resolve(table, c).model.pickerLabel ?? modelDisplay(table, c) ?? '';
 
 /**
  * The shape problems in a request's fields, for a 400: every value the editor reads must be a string when
