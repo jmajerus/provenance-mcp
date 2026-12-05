@@ -312,7 +312,7 @@ each labelled by the byline it gives in the table's templates ("Directed it: By
 …, with editorial direction by you"); `reviewedBy` (someone other than you,
 empty when you are the reviewer); `rows`, each with its system, model, picker
 offers (`models`), reasoning, switch and `family`; `systems` to add, with their
-offers; and the reasoning and switch choices.
+offers and family root (`family`); and the reasoning and switch choices.
 
 **Refusals** (`error.code`): `noAuthorName`, `partInvalid`, `humanWithAgent`,
 `aiWithHuman`, `modeNeedsAgent`, `unknownSystem`, `noPlaceholder`,

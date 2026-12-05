@@ -175,7 +175,15 @@ function readMemory(key) {
 function writeMemory(key, memory) {
   try { globalThis.localStorage?.setItem(key, JSON.stringify(memory)); } catch { /* no storage: no memory */ }
 }
-const rowMemoryKey = row => row.dataset.memory || row.querySelector('[data-field="add"]')?.value || '';
+/**
+ * A row's memory key: its own (family root, else system), or for the unnamed and add rows, the family root
+ * of the client chosen on them.
+ */
+function rowMemoryKey(row, view) {
+  if (row.dataset.memory) return row.dataset.memory;
+  const chosen = row.querySelector('[data-field="identify"], [data-field="add"]')?.value;
+  return chosen ? (view?.systems ?? []).find(s => s.slug === chosen)?.family ?? chosen : '';
+}
 const findOption = (select, v) => [...select.options].find(o => o.value.toLowerCase() === String(v).toLowerCase());
 
 /** What one click would fill on a row, or null when memory adds nothing or contradicts a value set. */
@@ -239,8 +247,13 @@ export class ProvenanceEditor extends Base {
         root.querySelector('[data-reviewer]').hidden = event.target.value === 'reviewed';
       }
       if (event.target.matches('[data-field="add"]')) this.offerModels(event.target.closest('[data-row]'), event.target.value);
-      // Naming the unnamed agent narrows its model to that client's offers.
+      // Naming the unnamed agent, or moving a row to another family member, narrows its model to that
+      // client's offers.
       if (event.target.matches('[data-field="identify"]')) this.offerModels(event.target.closest('[data-row]'), event.target.value);
+      if (event.target.matches('[data-field="system"]')) {
+        const member = event.target;
+        this.offerModels(member.closest('[data-row]'), member.type === 'checkbox' ? (member.checked ? member.value : member.dataset.root) : member.value);
+      }
       this.changed(100);
     });
     root.addEventListener('input', event => { if (event.target.type === 'text') this.changed(400); });
@@ -248,13 +261,25 @@ export class ProvenanceEditor extends Base {
       const button = event.target.closest('[data-use-last]');
       if (!button) return;
       const row = button.closest('[data-row]');
-      for (const fill of useLastPlan(row, readMemory(this.storageKey)[rowMemoryKey(row)]) ?? []) fill.apply();
+      for (const fill of useLastPlan(row, readMemory(this.storageKey)[rowMemoryKey(row, this.view)]) ?? []) fill.apply();
       this.changed(0);
     });
     this.start();
   }
 
-  attributeChangedCallback() { if (this.listening) this.start(); }
+  attributeChangedCallback() {
+    if (!this.listening) return;
+    // New provenance or view: a preview for the old one must not land on it.
+    this.retire();
+    this.start();
+  }
+
+  /** Drop any pending or in-flight preview and the refusal it set. */
+  retire() {
+    this.sequence++;
+    clearTimeout(this.timer);
+    this.internals.setValidity({});
+  }
 
   formAssociatedCallback(form) {
     this.remember ??= () => this.rememberRows();
@@ -264,9 +289,7 @@ export class ProvenanceEditor extends Base {
   }
 
   formResetCallback() {
-    this.sequence++;
-    clearTimeout(this.timer);
-    this.internals.setValidity({});
+    this.retire();
     if (this.view) this.draw(this.view);
   }
 
@@ -275,8 +298,9 @@ export class ProvenanceEditor extends Base {
     if (given) {
       try { return this.draw(JSON.parse(given)); } catch { /* fetch it instead */ }
     }
+    const mine = this.sequence;
     const answer = await this.ask({});
-    if (answer?.view) this.draw(answer.view);
+    if (mine === this.sequence && answer?.view) this.draw(answer.view);
   }
 
   draw(view) {
@@ -324,7 +348,7 @@ export class ProvenanceEditor extends Base {
     const memory = readMemory(this.storageKey);
     for (const row of this.shadowRoot.querySelectorAll('[data-row]')) {
       const button = row.querySelector('[data-use-last]');
-      const fills = useLastPlan(row, memory[rowMemoryKey(row)]);
+      const fills = useLastPlan(row, memory[rowMemoryKey(row, this.view)]);
       button.hidden = !fills;
       if (fills) button.textContent = `use last: ${fills.map(f => f.label).join(' · ')}`;
     }
@@ -344,7 +368,7 @@ export class ProvenanceEditor extends Base {
   rememberRows() {
     const memory = readMemory(this.storageKey);
     for (const row of this.shadowRoot.querySelectorAll('[data-row]')) {
-      const key = rowMemoryKey(row);
+      const key = rowMemoryKey(row, this.view);
       if (!key) continue;
       const values = {};
       for (const field of ['model', 'reasoning', 'switch']) {

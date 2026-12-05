@@ -161,7 +161,8 @@ test('the view names each part by the byline it gives', () => {
     'None: Drafted with …',
   ]);
   assert.deepEqual([v.creditLine, v.summary, v.you, v.part], ['Drafted with Claude', 'ai: Claude (generative)', 'Jane Editor', 'ai']);
-  assert.ok(v.systems.some(s => s.slug === 'cursor'));
+  assert.ok(v.systems.some(s => s.slug === 'cursor' && s.family === 'cursor'));
+  assert.equal(v.systems.find(s => s.slug === 'claude-code')?.family, 'claude', 'a member names its family root');
 });
 
 let store: Store;
