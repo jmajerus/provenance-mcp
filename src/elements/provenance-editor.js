@@ -238,7 +238,9 @@ export class ProvenanceEditor extends Base {
       if (event.target.matches('[data-field="part"]')) {
         root.querySelector('[data-reviewer]').hidden = event.target.value === 'reviewed';
       }
-      if (event.target.matches('[data-field="add"]')) this.offerAddModels(event.target.value);
+      if (event.target.matches('[data-field="add"]')) this.offerModels(event.target.closest('[data-row]'), event.target.value);
+      // Naming the unnamed agent narrows its model to that client's offers.
+      if (event.target.matches('[data-field="identify"]')) this.offerModels(event.target.closest('[data-row]'), event.target.value);
       this.changed(100);
     });
     root.addEventListener('input', event => { if (event.target.type === 'text') this.changed(400); });
@@ -261,7 +263,12 @@ export class ProvenanceEditor extends Base {
     form?.addEventListener('submit', this.remember);
   }
 
-  formResetCallback() { if (this.view) this.draw(this.view); }
+  formResetCallback() {
+    this.sequence++;
+    clearTimeout(this.timer);
+    this.internals.setValidity({});
+    if (this.view) this.draw(this.view);
+  }
 
   async start() {
     const given = this.getAttribute('view');
@@ -292,13 +299,15 @@ export class ProvenanceEditor extends Base {
   }
 
   changed(ms) {
+    // A preview already in flight is for fields that no longer stand.
+    this.sequence++;
     this.sync();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.preview(), ms);
   }
 
   async preview() {
-    const mine = ++this.sequence;
+    const mine = this.sequence;
     const answer = await this.ask(collectFields(this.shadowRoot));
     if (mine !== this.sequence || !answer) return;
     const facts = this.shadowRoot.querySelector('[data-facts]');
@@ -321,10 +330,14 @@ export class ProvenanceEditor extends Base {
     }
   }
 
-  offerAddModels(slug) {
-    const select = this.shadowRoot.querySelector('[data-add] [data-field="model"]');
-    const models = (this.view?.systems ?? []).find(s => s.slug === slug)?.models ?? [];
-    select.innerHTML = options(modelChoices(models), '', '(unspecified)');
+  /** A row's model choices for a chosen client: its offers (every client's when none is chosen). */
+  offerModels(row, slug) {
+    const select = row?.querySelector('[data-field="model"]');
+    if (!select || !this.view) return;
+    const models = slug ? (this.view.systems ?? []).find(s => s.slug === slug)?.models ?? [] : allModels(this.view);
+    // A choice the client doesn't offer is cleared rather than credited to it.
+    const keep = models.find(m => m.toLowerCase() === select.value.toLowerCase()) ?? '';
+    select.innerHTML = options(modelChoices(models), keep, '(unspecified)');
   }
 
   /** On submit: every row with something set is remembered under its drafting client. */

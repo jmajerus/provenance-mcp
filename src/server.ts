@@ -30,8 +30,11 @@ import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
 import { isOffered, matchOfferImport, servedSystems, suggestOffers } from './offers.js';
 
-/** The editor element, served as it is (DESIGN.md, "Editor element"). */
-const EDITOR_ELEMENT = readFileSync(fileURLToPath(new URL('./elements/provenance-editor.js', import.meta.url)), 'utf8');
+/**
+ * The editor element, served as it is (DESIGN.md, "Editor element"). tsc doesn't copy it to dist, so it is
+ * read from the shipped src tree: ../src from src/ (tsx) and from dist/ (production) is the same file.
+ */
+const EDITOR_ELEMENT = readFileSync(fileURLToPath(new URL('../src/elements/provenance-editor.js', import.meta.url)), 'utf8');
 
 export const MAX_BODY_BYTES = 1_000_000;
 
