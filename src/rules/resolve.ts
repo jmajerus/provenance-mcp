@@ -1,4 +1,5 @@
 import { N, type Retirement, type Table, type TableModel } from './table.js';
+import { familyMembers, familyRoot } from './families.js';
 
 /** A contributor as written: a bare name or a structured entry (docs/DESIGN.md, "The provenance object"). */
 export type Contributor = string | {
@@ -56,7 +57,11 @@ export function resolve(table: Table, contributor: Contributor): Resolution {
   }
   if (system && system.status === 'retired') warnings.push('retiredSystem');
   const written = (typeof e.model === 'string' && e.model.trim()) ? e.model : tail;
-  const model = resolveModel(table, written, system?.label ?? null, e.unlisted === true, warnings);
+  // A family member's models are written with any family label: a Claude Code row's "Opus 5.5" is "Claude Opus 5.5".
+  const labels = system ? familyMembers(table, familyRoot(table, system.slug))
+    .map(s => table.systemsBySlug.get(s)?.label).filter((l): l is string => !!l) : [];
+  const model = resolveModel(table, written, system ? [system.label, ...labels.filter(l => l !== system!.label)] : [],
+    e.unlisted === true, warnings);
   // A provider-bound system officially runs only its provider's models: warn (never reject) on another
   // maker's model. The provider joins a maker through the crosswalk. An unmapped provider is not judged.
   const boundMaker = system?.sets?.includes('provider-bound') ? table.makerForProvider(system.provider) : null;
@@ -81,7 +86,7 @@ function modelOut(table: Table, row: TableModel | null, match: ModelMatch, writt
     pickerLabel: table.pickerLabelFor(row.id), local: false, written, match, ...(row.retirement ? { retirement: row.retirement } : {}) };
 }
 
-function resolveModel(table: Table, written: string | null, systemLabel: string | null, unlisted: boolean,
+function resolveModel(table: Table, written: string | null, systemLabels: string[], unlisted: boolean,
   warnings: string[]): Resolution['model'] {
   if (!written) return modelOut(table, null, 'none', null);
   const w = written.trim();
@@ -106,7 +111,7 @@ function resolveModel(table: Table, written: string | null, systemLabel: string 
     warnings.push(makers.length > 1 ? 'bareIdAmbiguous' : 'bareIdNoMaker');
     return modelOut(table, null, 'unresolved', w);
   }
-  const candidates = [w, ...(systemLabel ? [`${systemLabel} ${w}`] : [])];
+  const candidates = [w, ...systemLabels.map(label => `${label} ${w}`)];
   for (const c of candidates) {
     const rows = table.makerModelsByName.get(N(c));
     if (rows?.length === 1) return modelOut(table, rows[0], 'modelName', w);
