@@ -98,8 +98,8 @@ function compose(table: Table, slug: string, model: string, tiers: { reasoning: 
   return compact(table, { name: label, model: resolve(table, { name: label, model }).model.id ?? model, ...tiers });
 }
 
-/** A row's model as the picker shows it. */
-const rowModel = (table: Table, c: Contributor) => modelDisplay(table, c) ?? '';
+/** A row's model as the picker offers it: its catalog label ("Claude Opus 5"), else as the byline shows it. */
+const rowModel = (table: Table, c: Contributor) => resolve(table, c).model.pickerLabel ?? modelDisplay(table, c) ?? '';
 
 /**
  * The shape problems in a request's fields, for a 400: every value the editor reads must be a string when
@@ -341,7 +341,7 @@ export function editorView(table: Table, provenance: Provenance | null | undefin
     reviewedByMax: REVIEWED_BY_MAX,
     rows,
     systems: table.t.systems.filter(s => s.status !== 'retired')
-      .map(s => ({ slug: s.slug, label: s.label, models: o.offers?.[s.slug] ?? [] }))
+      .map(s => ({ slug: s.slug, label: s.label, family: familyRoot(table, s.slug), models: o.offers?.[s.slug] ?? [] }))
       .sort((a, b) => a.label.localeCompare(b.label)),
     reasoning: REASONING.map(value => ({ value, label: REASONING_LABELS[value] })),
     switches: SWITCHES.map(value => ({ value, label: SWITCH_LABELS[value] })),

@@ -312,7 +312,7 @@ each labelled by the byline it gives in the table's templates ("Directed it: By
 …, with editorial direction by you"); `reviewedBy` (someone other than you,
 empty when you are the reviewer); `rows`, each with its system, model, picker
 offers (`models`), reasoning, switch and `family`; `systems` to add, with their
-offers; and the reasoning and switch choices.
+offers and family root (`family`); and the reasoning and switch choices.
 
 **Refusals** (`error.code`): `noAuthorName`, `partInvalid`, `humanWithAgent`,
 `aiWithHuman`, `modeNeedsAgent`, `unknownSystem`, `noPlaceholder`,
@@ -322,6 +322,45 @@ already has is `nameCollision`, and an author whose name is also a system's is
 stored as `{name, kind: human}`. A malformed request is a 400, not a refusal:
 a contributor that is not a name or an object with one, or a field value that
 is not a string.
+
+### Editor element
+
+`GET /elements/provenance-editor.js` serves `<provenance-editor>`, the editor
+any app can show (`src/elements/provenance-editor.js`, served as it is). It
+draws the view and posts what the person changed as one form field: the JSON
+`fields` that `/api/edit` takes.
+
+```html
+<provenance-editor name="provenanceEdit" endpoint="/admin/provenance/edit"
+                   provenance='{"collaboration":"ai","contributors":["Claude"]}'
+                   no-name-message="Set AUTHORING_AUTHOR_NAME."></provenance-editor>
+```
+
+An app adds three things, and keeps the browser talking only to itself:
+
+1. **The script,** proxied from the service (or copied at deploy), loaded as a
+   module.
+2. **An endpoint** that takes `{provenance, fields}`, adds the app's options
+   (`authorName` from its sign-in above all), forwards them to `/api/edit` and
+   returns the answer as it is. The element calls it with no fields for the
+   first view, unless a `view` attribute already carries one, and then on each
+   change for the live preview. The preview updates only the read-only lines;
+   the controls stay as drawn.
+3. **On Save,** the posted field's `fields` go to `/api/edit` with the
+   provenance the app has *stored*, never the one the browser carried. The
+   app stores the returned provenance, or shows the refusal.
+
+The element is form-associated: it posts under its `name` in its form, or in
+the form its `form` attribute names. While the preview finds an edit refused,
+the element is invalid, so the form can't be sent with it. Its shadow DOM keeps
+a host page's form styles out. Slots: `intro` above the rows, `notes` below
+them. `no-name-message` explains, in the app's words, why no one can be
+credited as you; `storage-key` names its "use last" memory.
+
+"Use last": on submit the element remembers, per drafting client (its family
+root), the model, reasoning, switch and family member set on each row, in
+this browser. A row whose fields are blank, and agree with that memory, gets a
+button that fills them. Nothing is filled until it's clicked.
 
 ### Families
 

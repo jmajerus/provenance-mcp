@@ -128,7 +128,7 @@ test('family rows collapse into one byline entry', () => {
   assert.equal(line(two, { ...CC, collapseFamilies: false }), 'Drafted with Claude (Opus 5) and Claude Code (Sonnet 5)');
   const v = editorView(table, two, CC);
   assert.deepEqual(v.rows[0].family.map(f => f.slug), ['claude', 'claude-code']);
-  assert.deepEqual(v.rows.map(r => r.model), ['Opus 5', 'Sonnet 5']);
+  assert.deepEqual(v.rows.map(r => r.model), ['Claude Opus 5', 'Claude Sonnet 5'], 'the picker\'s labels');
   assert.equal(v.summary, 'ai: Claude (Opus 5, Sonnet 5) (generative)');
   // The same model again is the same row.
   assert.deepEqual(edit(two, { add: { system: 'claude', model: 'Claude Opus 5' } }).contributors, two.contributors);
@@ -161,7 +161,8 @@ test('the view names each part by the byline it gives', () => {
     'None: Drafted with …',
   ]);
   assert.deepEqual([v.creditLine, v.summary, v.you, v.part], ['Drafted with Claude', 'ai: Claude (generative)', 'Jane Editor', 'ai']);
-  assert.ok(v.systems.some(s => s.slug === 'cursor'));
+  assert.ok(v.systems.some(s => s.slug === 'cursor' && s.family === 'cursor'));
+  assert.equal(v.systems.find(s => s.slug === 'claude-code')?.family, 'claude', 'a member names its family root');
 });
 
 let store: Store;
