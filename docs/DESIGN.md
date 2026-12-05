@@ -358,12 +358,14 @@ is invalid, so the form can't be sent with it.
 
 **When the service doesn't answer, nothing is blocked.** With no first view the
 element shows `unavailable-message` and its `unavailable` slot (the app's
-read-only byline, say) and posts nothing. A preview that gets no answer says
-so and leaves the form valid; the change still posts, and the app saves the
+read-only byline, say) and posts nothing. A preview that gets no answer, or any error
+status but 422 (a proxy's 502 or 503, whatever its body), says so and leaves
+the form valid; the change still posts, and the app saves the
 rest of the form even if the service is still down at Save, keeping the stored
 provenance and saying the provenance change wasn't saved. Its shadow DOM keeps
 a host page's form styles out. Slots: `intro` above the rows, `notes` below
-them, `unavailable` in place of the editor when the service is down. `no-name-message` explains, in the app's words, why no one can be
+them, `unavailable` in place of the editor when the service is down (`intro`
+and `notes` still show). `no-name-message` explains, in the app's words, why no one can be
 credited as you; `storage-key` names its "use last" memory.
 
 "Use last": on submit the element remembers, per drafting client (its family

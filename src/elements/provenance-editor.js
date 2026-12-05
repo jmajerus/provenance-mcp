@@ -124,12 +124,13 @@ function addRowHtml(view) {
 export const UNAVAILABLE = "The provenance service didn't answer, so provenance can't be edited right now.";
 export const NO_PREVIEW = "No preview: the provenance service didn't answer. This change is saved only if it answers when you save.";
 
-/** What the element shows when it has no view: the app's message, then whatever the app slots in. */
+/** What the element shows when it has no view: the app's message, its fallback, then its notes, as in the editor. */
 export function renderUnavailable(message = UNAVAILABLE) {
   return `<style>${STYLE}</style>
   <slot name="intro"></slot>
   <p class="fact meta" role="status" data-unavailable>${escapeHtml(message)}</p>
-  <slot name="unavailable"></slot>`;
+  <slot name="unavailable"></slot>
+  <slot name="notes"></slot>`;
 }
 
 /** The whole editor for a view. `noNameMessage` explains, in the app's words, why no one can be credited as you. */
@@ -347,6 +348,9 @@ export class ProvenanceEditor extends Base {
     try {
       const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ provenance: this.saved, fields }) });
+      // Only /api/edit's own answers count: a refusal is 422. A proxy's 502
+      // or 503 in the same shape is an outage, not a refusal.
+      if (!response.ok && response.status !== 422) return null;
       return await response.json();
     } catch {
       return null;
