@@ -23,7 +23,8 @@ import { COLLABORATION, type Collaboration, type Provenance } from './rules/coll
 import { reconcile, stamp } from './rules/stamp.js';
 import { identify } from './rules/identify.js';
 import { resolve, fields as contributorFields, type Contributor } from './rules/resolve.js';
-import { bylineName, renderCreditLine } from './rules/credit.js';
+import { bylineName, renderCreditLine, type CreditParams } from './rules/credit.js';
+import { applyEdit, editorView, EditError, fieldsProblem, provenanceProblem, type EditFields, type EditOptions } from './rules/edit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
@@ -50,6 +51,34 @@ export interface AppOptions {
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
+}
+
+/** Credit-line parameters from a request (POST /api/credit params, POST /api/edit options). */
+function creditParams(t: Table, params: Record<string, unknown>): CreditParams {
+  const mixedDefault = params.mixedDefault ?? 'humanPrimary';
+  if (!(COLLABORATION as readonly unknown[]).includes(mixedDefault)) throw new HttpError(400, 'mixedDefault is not a collaboration mode.');
+  const templates = params.templates ?? {};
+  if (!templates || typeof templates !== 'object' || Array.isArray(templates)
+      || Object.values(templates).some(v => typeof v !== 'string' || v.length > 300)) {
+    throw new HttpError(400, 'templates must map template ids to strings of at most 300 characters.');
+  }
+  const merged = { ...t.t.credit.templates, ...(templates as Record<string, string>) };
+  if (params.preferred !== undefined && (typeof params.preferred !== 'string' || !(params.preferred in merged))) {
+    throw new HttpError(400, `preferred must be a template id: ${Object.keys(merged).join(', ')}.`);
+  }
+  if (params.maxLength !== undefined && (!Number.isInteger(params.maxLength) || (params.maxLength as number) < 20 || (params.maxLength as number) > 2000)) {
+    throw new HttpError(400, 'maxLength must be an integer from 20 to 2000.');
+  }
+  for (const flag of ['suffixes', 'collapseFamilies'] as const) {
+    if (params[flag] !== undefined && typeof params[flag] !== 'boolean') throw new HttpError(400, `${flag} must be true or false.`);
+  }
+  return {
+    mixedDefault: mixedDefault as Collaboration, templates: templates as Record<string, string>,
+    ...(params.preferred !== undefined ? { preferred: params.preferred as string } : {}),
+    ...(params.maxLength !== undefined ? { maxLength: params.maxLength as number } : {}),
+    ...(params.suffixes !== undefined ? { suffixes: params.suffixes as boolean } : {}),
+    ...(params.collapseFamilies !== undefined ? { collapseFamilies: params.collapseFamilies as boolean } : {}),
+  };
 }
 
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -443,20 +472,7 @@ export function createApp(options: AppOptions) {
     const params = (body.params ?? {}) as Record<string, unknown>;
     if (typeof params !== 'object' || Array.isArray(params)) throw new HttpError(400, 'params must be an object.');
     const t = table.current().table;
-    const mixedDefault = params.mixedDefault ?? 'humanPrimary';
-    if (!(COLLABORATION as readonly unknown[]).includes(mixedDefault)) throw new HttpError(400, 'mixedDefault is not a collaboration mode.');
-    const templates = params.templates ?? {};
-    if (!templates || typeof templates !== 'object' || Array.isArray(templates)
-        || Object.values(templates).some(v => typeof v !== 'string' || v.length > 300)) {
-      throw new HttpError(400, 'templates must map template ids to strings of at most 300 characters.');
-    }
-    const merged = { ...t.t.credit.templates, ...(templates as Record<string, string>) };
-    if (params.preferred !== undefined && (typeof params.preferred !== 'string' || !(params.preferred in merged))) {
-      throw new HttpError(400, `preferred must be a template id: ${Object.keys(merged).join(', ')}.`);
-    }
-    if (params.maxLength !== undefined && (!Number.isInteger(params.maxLength) || (params.maxLength as number) < 20 || (params.maxLength as number) > 2000)) {
-      throw new HttpError(400, 'maxLength must be an integer from 20 to 2000.');
-    }
+    const credit = creditParams(t, params);
     const authors = Array.isArray(params.authors) ? params.authors.filter((a): a is string => typeof a === 'string') : [];
     const prov = body.provenance;
     const errors = validate(t, prov, { authors });
@@ -488,13 +504,51 @@ export function createApp(options: AppOptions) {
     const warnings = contributors.flatMap(c => ('warnings' in c ? (c.warnings as string[]) : []).map(code => ({ index: c.index, code })));
     const renderable = valid && list.length > 0 && !errors.some(e => e === 'contributorInvalid' || e === 'kindInvalid');
     const creditLine = renderable
-      ? renderCreditLine(t, prov as Provenance, {
-          mixedDefault: mixedDefault as Collaboration, templates: templates as Record<string, string>,
-          ...(params.preferred !== undefined ? { preferred: params.preferred as string } : {}),
-          ...(params.maxLength !== undefined ? { maxLength: params.maxLength as number } : {}),
-        })
+      ? renderCreditLine(t, prov as Provenance, credit)
       : null;
     return send(res, 200, { creditLine, contributors, warnings, errors, matchTable: t.t.sources });
+  }
+
+  /**
+   * The provenance editor (DESIGN.md, "Editor"): apply a person's edits to a document's provenance and return
+   * it with the editor's view, or with no fields, just the view. Writes nothing: the app stores the result.
+   */
+  async function handleEdit(req: IncomingMessage, res: ServerResponse) {
+    const body = await readJson(req) as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
+    const raw = (body.options ?? {}) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'options must be an object.');
+    const prov = body.provenance ?? null;
+    const f = body.fields ?? {};
+    const problem = provenanceProblem(prov) ?? fieldsProblem(f);
+    if (problem) throw new HttpError(400, problem);
+    if (raw.authorName !== undefined && raw.authorName !== null && typeof raw.authorName !== 'string') {
+      throw new HttpError(400, 'authorName must be a string.');
+    }
+    if (raw.modelForm !== undefined && raw.modelForm !== 'id' && raw.modelForm !== 'label') {
+      throw new HttpError(400, 'modelForm must be "id" or "label".');
+    }
+    const t = table.current().table;
+    const options: EditOptions = {
+      ...creditParams(t, raw),
+      ...(typeof raw.authorName === 'string' ? { authorName: raw.authorName } : {}),
+      ...(raw.modelForm ? { modelForm: raw.modelForm as 'id' | 'label' } : {}),
+      offers: await offeredLabels(t),
+    };
+    try {
+      const { provenance, changed } = applyEdit(t, prov as Provenance | null, f as EditFields, options);
+      return send(res, 200, { provenance, changed, view: editorView(t, provenance, options) });
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error;
+      return send(res, 422, { error: { code: error.code, message: error.message }, view: editorView(t, prov as Provenance | null, options) });
+    }
+  }
+
+  /** Model labels each system's picker offers (the same entries GET /api/offers/:slug serves). */
+  async function offeredLabels(t: Table) {
+    const [entries, curated, retirements] = await Promise.all([store.listOverlay(), store.listCurated(), store.listRetirements()]);
+    const live = entries.filter(e => !retirements.has(modelKey(e)));
+    return Object.fromEntries(t.t.systems.map(s => [s.slug, live.filter(e => isOffered(s.slug, e, curated)).map(e => e.label)]));
   }
 
   /** Make an explicitly dated correction to an older work. The caller stores the returned provenance. */
@@ -905,6 +959,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/stamp' && req.method === 'POST') return handleStamp(req, res);
     if (path === '/api/identify' && req.method === 'POST') return handleIdentify(req, res);
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
+    if (path === '/api/edit' && req.method === 'POST') return handleEdit(req, res);
     if (path === '/api/credit/correct' && req.method === 'POST') return correctHistoricalCredit(req, res);
     if (path === '/api/stamps' && req.method === 'GET') {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 1000);

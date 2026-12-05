@@ -4,6 +4,13 @@ import { fields, resolve, type Contributor } from './resolve.js';
 export const COLLABORATION = ['human', 'humanPrimary', 'aiPrimary', 'ai'] as const;
 export type Collaboration = typeof COLLABORATION[number];
 export const REASONING = ['default', 'light', 'medium', 'high', 'extra', 'extraHigh', 'ultra', 'max', 'noThinking'];
+export const REASONING_LABELS: Record<string, string> = {
+  default: 'Default', light: 'Light', medium: 'Medium', high: 'High', extra: 'Extra', extraHigh: 'Extra High',
+  ultra: 'Ultra', max: 'Max', noThinking: 'No Thinking',
+};
+/** A client UI toggle used while drafting (schema: contributors[].switch). Unset is the client's default. */
+export const SWITCHES = ['fast', 'thinking'];
+export const SWITCH_LABELS: Record<string, string> = { fast: 'Fast', thinking: 'Thinking' };
 export const UNIDENTIFIED = 'generative assistance';
 export const REVIEWED_BY_MAX = 80;
 
