@@ -120,7 +120,7 @@ test('label form stores models the way Concept Clusters does', () => {
   assert.equal(again.changed, false);
   const claude = { clientInfo: { name: 'claude-code', model: 'claude-opus-5-5' } };
   const cc = stamp(table, { frame: claude, provenance: { collaboration: 'ai', contributors: ['Claude Code'] }, creditWorthy: true, modelForm: 'label' });
-  assert.deepEqual(cc.provenance.contributors, ['Claude Code', 'Claude Code (Claude Opus 5.5)']);
+  assert.deepEqual(cc.provenance.contributors, ['Claude Code', 'Claude Code (Opus 5.5)']);
   assert.equal(stamp(table, { frame: claude, provenance: cc.provenance, creditWorthy: true, modelForm: 'label' }).changed, false);
   const web = stamp(table, { frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { model: 'claude-opus-5-5' } },
     provenance: { contributors: ['John Majerus'] }, creditWorthy: true, modelForm: 'label' });

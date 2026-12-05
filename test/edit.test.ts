@@ -1,0 +1,194 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
+import { renderCreditLine } from '../src/rules/credit.js';
+import { applyEdit, editorView, EditError, partOf, type EditFields, type EditOptions } from '../src/rules/edit.js';
+import type { Provenance } from '../src/rules/collaboration.js';
+import { createApp } from '../src/server.js';
+import { pgliteDb } from '../src/db.js';
+import { Store } from '../src/store.js';
+import { Follower, readClientsFile } from '../src/follow.js';
+
+const tablePath = fileURLToPath(new URL('../tables/match-table.json', import.meta.url));
+const clientsFile = fileURLToPath(new URL('../data/clients.json', import.meta.url));
+const overlayFile = fileURLToPath(new URL('../data/overlay.json', import.meta.url));
+const clientSeed = JSON.parse(readFileSync(clientsFile, 'utf8')) as { clients: ClientFingerprint[] };
+const overlaySeed = JSON.parse(readFileSync(overlayFile, 'utf8')) as { entries: { label: string; model: string | null; local?: boolean; systems?: string[] }[] };
+const fileRules = readClientsFile(clientsFile);
+const table = new Table({
+  ...(JSON.parse(readFileSync(tablePath, 'utf8')) as MatchTable),
+  clients: fileRules.clients,
+  infrastructure: fileRules.infrastructure,
+  overlay: overlaySeed.entries.map(e => ({ label: e.label, model: e.model, ...(e.local ? { local: true } : {}), ...(e.systems?.length ? { systems: e.systems } : {}) })),
+});
+
+// Concept Clusters' settings: models folded into names, mixed documents start as agent drafts,
+// bylines show reasoning and switch and one Claude entry.
+const CC: EditOptions = { authorName: 'Jane Editor', modelForm: 'label', mixedDefault: 'aiPrimary', suffixes: true, collapseFamilies: true };
+const edit = (p: Provenance | null, f: EditFields, o: EditOptions = CC) => applyEdit(table, p, f, o).provenance;
+const line = (p: Provenance, o: EditOptions = CC) => renderCreditLine(table, p, o);
+const refused = (fn: () => unknown, code: string) => assert.throws(fn, (e: unknown) => e instanceof EditError && e.code === code);
+
+/** What an editor posts back from its view, unchanged. */
+function viewFields(p: Provenance, o: EditOptions = CC): EditFields {
+  const v = editorView(table, p, o);
+  return { part: v.part, reviewedBy: v.reviewedBy,
+    rows: v.rows.map(r => ({ key: r.key, system: r.system?.slug, model: r.model, reasoning: r.reasoning, switch: r.switch })) };
+}
+
+const stamped: Provenance = { collaboration: 'ai', contributors: ['Claude'] };
+
+test('saving the view unchanged changes nothing', () => {
+  for (const p of [stamped,
+    { collaboration: 'humanPrimary', contributors: ['Claude (Opus 5)', 'Jane Editor'], reviewedBy: 'Sam Reviewer' },
+    { collaboration: 'aiPrimary', contributors: [{ name: 'Cursor (Grok 4.6)', reasoning: 'high', switch: 'fast' }, 'Pat Other'] },
+    { collaboration: 'ai', contributors: ['Claude'], reviewedBy: 'Jane Editor' },
+    { collaboration: 'ai', contributors: [{ name: 'generative assistance', kind: 'generative' }] }] as Provenance[]) {
+    const r = applyEdit(table, p, viewFields(p), CC);
+    assert.equal(r.changed, false, JSON.stringify(p));
+    assert.deepEqual(r.provenance, p);
+  }
+});
+
+test('your part sets the mode and credits you by the name the app gives', () => {
+  const directed = edit(stamped, { part: 'humanPrimary', rows: [{ key: 'claude', model: 'Claude Opus 5' }] });
+  assert.deepEqual(directed, { collaboration: 'humanPrimary', contributors: ['Claude (Opus 5)', 'Jane Editor'] });
+  assert.equal(line(directed), 'By Claude (Opus 5), with editorial direction by Jane Editor');
+  assert.equal(line(edit(stamped, { part: 'aiPrimary' })), 'Drafted with Claude; edited by Jane Editor');
+  const reviewed = edit(stamped, { part: 'reviewed', reviewedBy: 'Someone Else' });
+  assert.deepEqual(reviewed, { collaboration: 'ai', contributors: ['Claude'], reviewedBy: 'Jane Editor' });
+  assert.equal(partOf(table, reviewed, 'Jane Editor'), 'reviewed');
+  assert.equal(editorView(table, reviewed, CC).reviewedBy, '', 'the reviewer box is for someone other than you');
+  assert.equal(line(edit(stamped, { reviewedBy: '  Sam   Reviewer ' })), 'Drafted with Claude; reviewed by Sam Reviewer');
+});
+
+test('a part that names you needs a name, and the mode is never changed to one that fits', () => {
+  const other: Provenance = { collaboration: 'humanPrimary', contributors: ['Claude', 'Pat Other'] };
+  refused(() => edit(stamped, { part: 'humanPrimary' }, { ...CC, authorName: '' }), 'noAuthorName');
+  refused(() => edit(other, { part: 'aiPrimary' }, { ...CC, authorName: null }), 'noAuthorName');
+  refused(() => edit(stamped, { part: 'human' }), 'humanWithAgent');
+  refused(() => edit(other, { part: 'ai' }), 'aiWithHuman');
+  refused(() => edit({ contributors: ['Pat Other'] }, { part: 'humanPrimary' }), 'modeNeedsAgent');
+  refused(() => edit(stamped, { part: 'nonsense' }), 'partInvalid');
+  assert.equal(edit(stamped, { part: 'ai' }, { ...CC, authorName: '' }).collaboration, 'ai', '"None" names no one');
+});
+
+test('a saved part is yours only when its person is you', () => {
+  const other: Provenance = { collaboration: 'humanPrimary', contributors: ['Claude', 'Pat Other'] };
+  assert.equal(partOf(table, other, 'Jane Editor'), '');
+  assert.equal(partOf(table, other, 'pat  other'), 'humanPrimary');
+  assert.deepEqual(edit(other, viewFields(other)), other, 'unset part keeps their credit');
+});
+
+test('naming the unnamed agent replaces it in place', () => {
+  const blank: Provenance = { collaboration: 'humanPrimary',
+    contributors: [{ name: 'generative assistance', kind: 'generative', reasoning: 'high' }, 'Jane Editor'] };
+  const named = edit(blank, { identify: { system: 'Cursor', model: 'Grok 4.6' }, rows: [{ key: 'generative assistance', model: 'x' }] });
+  assert.deepEqual(named.contributors, [{ name: 'Cursor (Grok 4.6)', reasoning: 'high' }, 'Jane Editor']);
+  assert.equal(line(named), 'By Cursor (Grok 4.6 High), with editorial direction by Jane Editor');
+  // The add row names it while it is the only agent.
+  assert.deepEqual(edit(blank, { add: { system: 'codex' } }).contributors, [{ name: 'Codex', reasoning: 'high' }, 'Jane Editor']);
+  refused(() => edit(blank, { identify: { system: 'NotAClient' } }), 'unknownSystem');
+  refused(() => edit({ contributors: [{ name: 'generative assistance', kind: 'generative' }, 'Cursor'] },
+    { identify: { system: 'cursor' } }), 'duplicateSystem');
+  refused(() => edit({ contributors: [{ name: 'generative assistance', kind: 'generative' }, { name: 'Codex', kind: 'human' }] },
+    { identify: { system: 'codex' } }), 'nameCollision');
+  refused(() => edit(stamped, { identify: { system: 'cursor' } }), 'noPlaceholder');
+  // With another agent credited, the add row adds a second one.
+  assert.equal(edit({ contributors: [{ name: 'generative assistance', kind: 'generative' }, 'Cursor'] }, { add: { system: 'codex' } })
+    .contributors?.length, 3);
+});
+
+test('rows: model, reasoning, switch, and a family member', () => {
+  const p: Provenance = { collaboration: 'ai', contributors: ['Claude (Opus 5)', 'Cursor'] };
+  const tuned = edit(p, { rows: [{ key: 'cursor', model: 'Grok 4.6', reasoning: 'High', switch: 'fast' },
+    { key: 'claude (opus 5)', system: 'claude-code' }] });
+  assert.deepEqual(tuned.contributors, ['Claude Code (Opus 5)', { name: 'Cursor (Grok 4.6)', reasoning: 'high', switch: 'fast' }]);
+  assert.equal(line(tuned), 'Drafted with Claude Code (Opus 5) and Cursor (Grok 4.6 High Fast)');
+  assert.equal(line(tuned, { ...CC, suffixes: false }), 'Drafted with Claude Code (Opus 5) and Cursor (Grok 4.6)');
+  assert.deepEqual(edit(tuned, { rows: [{ key: 'cursor (grok 4.6)', model: '', reasoning: '', switch: '' }] }).contributors?.[1], 'Cursor');
+  refused(() => edit(p, { rows: [{ key: 'cursor', system: 'codex' }] }), 'notInFamily');
+  refused(() => edit(p, { rows: [{ key: 'cursor', reasoning: 'loud' }] }), 'reasoningInvalid');
+  refused(() => edit(p, { rows: [{ key: 'cursor', switch: 'turbo' }] }), 'switchInvalid');
+  // Stored as models.dev ids by default.
+  assert.deepEqual(edit(p, { rows: [{ key: 'cursor', model: 'Grok 4.6' }] }, { authorName: 'Jane Editor' }).contributors?.[1],
+    { name: 'Cursor', model: 'xai/grok-4.6' });
+});
+
+test('family rows collapse into one byline entry', () => {
+  const two = edit(stamped, { rows: [{ key: 'claude', model: 'Claude Opus 5' }], add: { system: 'claude-code', model: 'Claude Sonnet 5' } });
+  assert.deepEqual(two.contributors, ['Claude (Opus 5)', 'Claude Code (Sonnet 5)']);
+  assert.equal(line(two), 'Drafted with Claude (Opus 5, Sonnet 5)');
+  assert.equal(line(two, { ...CC, collapseFamilies: false }), 'Drafted with Claude (Opus 5) and Claude Code (Sonnet 5)');
+  const v = editorView(table, two, CC);
+  assert.deepEqual(v.rows[0].family.map(f => f.slug), ['claude', 'claude-code']);
+  assert.deepEqual(v.rows.map(r => r.model), ['Opus 5', 'Sonnet 5']);
+  assert.equal(v.summary, 'ai: Claude (Opus 5, Sonnet 5) (generative)');
+  // The same model again is the same row.
+  assert.deepEqual(edit(two, { add: { system: 'claude', model: 'Claude Opus 5' } }).contributors, two.contributors);
+});
+
+test('the view names each part by the byline it gives', () => {
+  const v = editorView(table, stamped, CC);
+  assert.deepEqual(v.parts.map(p => p.label), [
+    'Wrote it: By you',
+    'Directed it: By …, with editorial direction by you',
+    'Edited it: Drafted with …; edited by you',
+    'Reviewed it: Drafted with …; reviewed by you',
+    'None: Drafted with …',
+  ]);
+  assert.deepEqual([v.creditLine, v.summary, v.you, v.part], ['Drafted with Claude', 'ai: Claude (generative)', 'Jane Editor', 'ai']);
+  assert.ok(v.systems.some(s => s.slug === 'cursor'));
+});
+
+let store: Store;
+let server: Server;
+let base: string;
+
+before(async () => {
+  store = await Store.open(await pgliteDb());
+  await store.seedClientRules(clientSeed.clients);
+  await store.seedOverlay(overlaySeed.entries.map(e => ({ label: e.label, model: e.model, local: !!e.local, systems: e.systems ?? [], note: null })), 1);
+  const runtimeTablePath = join(mkdtempSync(join(tmpdir(), 'edit-')), 'runtime.json');
+  const follower = new Follower({ store, baseUrl: 'http://127.0.0.1:1', baseTablePath: tablePath, runtimeTablePath });
+  await follower.start(false);
+  server = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower, clientsFilePath: clientsFile });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(async () => { server.close(); await store.close(); });
+
+const post = (body: unknown) => fetch(`${base}/api/edit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const options = { authorName: 'Jane Editor', modelForm: 'label', mixedDefault: 'aiPrimary', suffixes: true, collapseFamilies: true };
+
+test('POST /api/edit applies the fields and returns the view; it stores nothing', async () => {
+  const res = await post({ provenance: stamped, fields: { part: 'humanPrimary' }, options });
+  assert.equal(res.status, 200);
+  const r = await res.json() as { provenance: Provenance; changed: boolean; view: { creditLine: string; part: string } };
+  assert.deepEqual(r.provenance, { collaboration: 'humanPrimary', contributors: ['Claude', 'Jane Editor'] });
+  assert.equal(r.changed, true);
+  assert.deepEqual([r.view.creditLine, r.view.part], ['By Claude, with editorial direction by Jane Editor', 'humanPrimary']);
+  assert.equal((await store.listStamps()).length, 0);
+
+  const viewOnly = await (await post({ provenance: stamped, options })).json() as { changed: boolean; view: { rows: { models: string[] }[] } };
+  assert.equal(viewOnly.changed, false);
+  assert.ok(viewOnly.view.rows[0].models.length > 0, 'rows carry their picker offers');
+});
+
+test('POST /api/edit refuses with a code and the unchanged view', async () => {
+  const res = await post({ provenance: stamped, fields: { part: 'human' }, options });
+  assert.equal(res.status, 422);
+  const r = await res.json() as { error: { code: string; message: string }; view: { creditLine: string } };
+  assert.equal(r.error.code, 'humanWithAgent');
+  assert.equal(r.view.creditLine, 'Drafted with Claude');
+  assert.equal((await post({ provenance: [], options })).status, 400);
+  assert.equal((await post({ provenance: stamped, fields: { rows: 'x' } })).status, 400);
+  assert.equal((await post({ provenance: stamped, options: { suffixes: 'yes' } })).status, 400);
+  assert.equal((await post({ provenance: stamped, options: { modelForm: 'other' } })).status, 400);
+});

@@ -132,8 +132,10 @@ explicit `model` wins over a tail. `written` is that string, trimmed.
    - two or more maker rows have it: unresolved, `bareIdAmbiguous`;
    - only rows whose provider is outside this table's originator census have it: unresolved, `bareIdNoMaker`. A provider outside the census is not the originator of those rows. A deprecated model whose provider is in the census still resolves, with that maker. `status` is not read.
 4. **Display name:** compare with the `name` of maker rows only, first as
-   written, then as `"<system label> <model>"`. That second form restores
-   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)". Match
+   written, then as `"<label> <model>"` for the system's label and then each
+   label in its family (DESIGN.md, "Families"). That second form restores
+   prefixes stripped by Concept Clusters, as in "Claude (Opus 5.5)" and
+   "Claude Code (Opus 5.5)". Match
    `modelName`. A name shared by two or more maker rows does not match at this step.
 5. **Catalog alias:** compare with alias labels in the same two forms. The
    schema 1 fixtures store aliases in `overlay`. Schema 2 stores them in
@@ -209,8 +211,9 @@ A missing `collaboration` is not an error.
    - the label: the system label, or for an unmatched name, the tail's base
      (or the whole name when there's no tail);
    - the model display: `pickerLabel`, else `name`, else `written`;
-   - drop a leading `"<label> "` from the display, and drop the display
-     entirely if it equals the label;
+   - drop a leading `"<label> "` from the display, trying the label and each
+     label in the system's family, longest first; drop the display entirely if
+     it equals one of those labels;
    - the result is `"<label> (<display>)"`, or just the label.
 4. **Joining:** one item as is; two as `A and B`; three or more as `A, B, and C`.
 5. **Template:**
@@ -233,9 +236,15 @@ A missing `collaboration` is not an error.
 `params.templates` is a local override. It is merged over the table's
 templates, and callers must log it (DESIGN.md, "Credit templates").
 
-**Not yet covered:**
+Two optional parameters, both off by default and not yet in the fixtures
+(they are tested in `test/edit.test.ts`):
 
-- reasoning and switch suffixes in byline names;
-- the Claude-family collapse when both Claude and Claude Code are credited.
+- `suffixes`: each byline name ends its parenthesis with the contributor's
+  reasoning and switch labels, as in "Cursor (Grok 4.6 High Fast)";
+- `collapseFamilies`: two or more rows of one family show as one entry where
+  the first stood. The label is the member's when every row is that member,
+  else the family root's; the models are the distinct displays in order; the
+  suffixes appear only when every row agrees.
 
-Both wait on DESIGN.md open question 1, and they'll come in a later fixture set.
+The fixture table has no client rules, so it has no families, and the family
+steps above change none of its cases.

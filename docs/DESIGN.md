@@ -43,11 +43,12 @@ Where this document and those differ, this document wins.
 | models.dev | external | Model ids, display names, makers |
 | Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
+| Provenance editor | provenance-mcp, served | `POST /api/edit`: what a person changes on a document's provenance (their part, the agents' models, reasoning and switch, naming an unnamed agent, a reviewer), applied the same way for every app |
 | Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies |
 | Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
-| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28) |
+| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/edit` (apps that let a person edit provenance), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28) |
 | Stamp policy and audit | each write server | What earns credit and which write domains exist. The app's own audit table, if it keeps one, is its system of record |
 | Nothing | read-only apps and servers behind the managed portal | They don't stamp, and they don't call the service |
 
@@ -256,6 +257,76 @@ POST /api/credit
   [schema/provenance.schema.json](../schema/provenance.schema.json).
   `ai-disclosure` (statement, placement, technical-note) is defined by
   iasp-build.
+
+## Editor
+
+`POST /api/edit` applies what a person changes on a document's provenance and
+returns the editor's view of the result. Apps call it to show the editor (no
+`fields`), to preview an edit, and on Save; the preview and the saved result
+come from the same call, so they can't differ. It stores nothing: the app
+stores the returned provenance under its own policy. The rules are
+`src/rules/edit.ts`.
+
+```
+POST /api/edit
+{ "provenance": {...},
+  "fields": { "part": "humanPrimary",
+              "rows": [{ "key": "claude", "system": "claude-code", "model": "Opus 5.5", "reasoning": "high", "switch": "" }],
+              "identify": { "system": "cursor", "model": "Grok 4.6" },
+              "add": { "system": "codex", "model": "", "reasoning": "", "switch": "" },
+              "reviewedBy": "Sam Reviewer" },
+  "options": { "authorName": "Jane Editor", "modelForm": "label", "mixedDefault": "aiPrimary",
+               "suffixes": true, "collapseFamilies": true, "preferred": "directed", "maxLength": 160 } }
+→ 200 { "provenance": {...}, "changed": true, "view": {...} }
+→ 422 { "error": { "code": "humanWithAgent", "message": "..." }, "view": {...the unchanged provenance's view} }
+```
+
+**Your part** is one of `human` (Wrote it), `humanPrimary` (Directed it),
+`aiPrimary` (Edited it), `reviewed` (Reviewed it: mode `ai`, you as the
+reviewer) or `ai` (None). Every part but `ai` names you, so it needs
+`options.authorName`, which the app resolves from its own sign-in and never
+takes from the form. A part that names a person adds you as a human
+contributor. The mode is set as asked or refused; it is never changed to one
+that fits. A saved mode that names a person is your part only when that person
+is you; otherwise the view's `part` is empty, and an edit that leaves it empty
+keeps the saved credit.
+
+**Rows** are the agent contributors, addressed by `key` (the stored name,
+normalised) and edited together, so a change to one never moves another's
+key. A field left out keeps its value and `""` clears it. `system` may move a
+row to another member of its family, and nothing else. Rows that end with the
+same name merge into the first.
+
+**Identify** names the unnamed placeholder (`generative assistance`) in place:
+one agent ran, and now it has a name. While the placeholder is the only agent,
+`add` names it instead. Naming it as a client already credited, or as a name a
+person already has, is refused.
+
+**Options:** `modelForm` is stamp's (`id`, or `label` for "Claude (Opus 5.5)");
+`mixedDefault` is used when contributors change; the credit params, including
+`suffixes` and `collapseFamilies`, shape the view's `creditLine` and `summary`.
+
+**The view** carries everything an editor shows: `creditLine`; `summary` (the
+mode, each contributor and its kind, the reviewer); `you`; `part`; `parts`,
+each labelled by the byline it gives in the table's templates ("Directed it: By
+…, with editorial direction by you"); `reviewedBy` (someone other than you,
+empty when you are the reviewer); `rows`, each with its system, model, picker
+offers (`models`), reasoning, switch and `family`; `systems` to add, with their
+offers; and the reasoning and switch choices.
+
+**Refusals** (`error.code`): `noAuthorName`, `partInvalid`, `humanWithAgent`,
+`aiWithHuman`, `modeNeedsAgent`, `unknownSystem`, `noPlaceholder`,
+`duplicateSystem`, `nameCollision`, `notInFamily`, `reasoningInvalid`,
+`switchInvalid`, `reviewedByTooLong`.
+
+### Families
+
+A client rule that credits a client as another system (`creditAs`, the
+Claude-family rule) puts the two in one family, rooted at the system credited:
+today Claude and Claude Code. The scheme keeps both systems. A family lets an
+editor move a row between its members, lets a model be written after any of
+its labels ("Claude Code (Opus 5.5)" resolves as "Claude Opus 5.5"), and lets a
+byline show its rows as one entry (`collapseFamilies`).
 
 ## Credit templates
 
@@ -797,7 +868,8 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 ## Out of scope here
 
 - App policy: what earns credit, write domains, audit storage.
-- Document editors, such as CC's `apply*` functions and lesson bylines.
+- Document bylines and other document fields, such as CC's lesson bylines. The
+  provenance editor is in scope ("Editor").
 - `ai-disclosure`: statement, placement, technical note (iasp-build).
 - Phase 3 `roles` and `extent`. These are deferred; when they arrive they are
   optional contributor fields defined here.
@@ -825,17 +897,16 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
 | 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. Retiring a model removes it from pickers and keeps its maker. |
+| 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 
 ## Open questions
 
-1. **System families.** CC's hosts carry a `family` (`claude-code` → `claude`,
-   `codex` → `chatgpt`, `gemini-cli` → `gemini`), which the Claude-family rule
-   and possibly other collapses use. `generative-systems` doesn't model it.
-   Options:
-   - a `skos:related`-style relation in the scheme, asked of terminology-mcp;
-   - a field in the overlay;
-   - a constant in the package.
+1. *(Settled 2026-12-05.)* System families come from the client rules'
+   `creditAs` ("Families"). CC's other `family` values (`codex` → `chatgpt`,
+   `gemini-cli` → `gemini`) changed no credit and are not carried over. Stamp
+   still names the Claude family in a constant; it can read the families when
+   a second family needs it.
 2. **The " AI" / " CLI" tail.** CC accepts three forms of a written name:
    - an exact label;
    - `label (…)`;
