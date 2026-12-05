@@ -13,8 +13,14 @@
 // (unless a `view` attribute already carries one), then on every change for the live preview. The
 // preview updates only the read-only lines; the controls stay as drawn.
 //
-// Form-associated: it posts under its `name` in its form (or the form its `form` attribute names). An
-// edit the preview found refused marks the element invalid, so the form can't be sent with it.
+// Form-associated: it posts under its `name` in its form (or the form its `form` attribute names), and
+// only once the person has changed something: an untouched editor posts nothing, so saving the rest of a
+// form never needs the service. An edit the preview found refused marks the element invalid, so the form
+// can't be sent with it.
+//
+// When the service doesn't answer, nothing is blocked: with no first view the element shows
+// `unavailable-message` and its "unavailable" slot (the app's read-only byline, say) and posts nothing;
+// a preview that gets no answer says so and leaves the form valid.
 //
 // "use last": on submit it remembers, per drafting client, the model, reasoning, switch and family member
 // set on each row, in this browser. A row whose fields are blank and agree with that memory gets a button
@@ -47,12 +53,13 @@ export const STYLE = `
 `;
 
 /** The read-only lines: the provenance as recorded and the byline derived from it, or why an edit is refused. */
-export function renderFacts(view, { preview = false, error = '' } = {}) {
+export function renderFacts(view, { preview = false, error = '', note = '' } = {}) {
   const unsaved = preview ? ' (preview, unsaved)' : '';
   return `<div class="facts" part="facts" data-facts>${[
     view?.summary ? `<p class="fact"><span class="label">current${unsaved}:</span> ${escapeHtml(view.summary)}</p>` : '',
     view?.creditLine ? `<p class="fact"><span class="label">byline (derived${preview ? '; preview, unsaved' : ''}):</span> ${escapeHtml(view.creditLine)}</p>` : '',
     error ? `<p class="fact error" role="alert"><span class="label">not saved as asked:</span> ${escapeHtml(error)}</p>` : '',
+    note ? `<p class="fact meta" role="status">${escapeHtml(note)}</p>` : '',
   ].join('')}</div>`;
 }
 
@@ -112,6 +119,18 @@ function addRowHtml(view) {
     <span class="pair"><label class="label" for="add-model">model</label><select id="add-model" data-field="model">${options([], '', '(unspecified)')}</select></span>
     <button type="button" class="use-last" data-use-last hidden></button>
   </div>`;
+}
+
+export const UNAVAILABLE = "The provenance service didn't answer, so provenance can't be edited right now.";
+export const NO_PREVIEW = "No preview: the provenance service didn't answer. This change is saved only if it answers when you save.";
+
+/** What the element shows when it has no view: the app's message, its fallback, then its notes, as in the editor. */
+export function renderUnavailable(message = UNAVAILABLE) {
+  return `<style>${STYLE}</style>
+  <slot name="intro"></slot>
+  <p class="fact meta" role="status" data-unavailable>${escapeHtml(message)}</p>
+  <slot name="unavailable"></slot>
+  <slot name="notes"></slot>`;
 }
 
 /** The whole editor for a view. `noNameMessage` explains, in the app's words, why no one can be credited as you. */
@@ -264,6 +283,7 @@ export class ProvenanceEditor extends Base {
       for (const fill of useLastPlan(row, readMemory(this.storageKey)[rowMemoryKey(row, this.view)]) ?? []) fill.apply();
       this.changed(0);
     });
+    this.internals.setFormValue(null);
     this.start();
   }
 
@@ -300,22 +320,37 @@ export class ProvenanceEditor extends Base {
     }
     const mine = this.sequence;
     const answer = await this.ask({});
-    if (mine === this.sequence && answer?.view) this.draw(answer.view);
+    if (mine !== this.sequence) return;
+    if (answer?.view) this.draw(answer.view);
+    else this.unavailable();
+  }
+
+  /** No view: say so, show the app's fallback, post nothing. */
+  unavailable() {
+    this.view = null;
+    this.touched = false;
+    this.internals.setFormValue(null);
+    this.internals.setValidity({});
+    this.shadowRoot.innerHTML = renderUnavailable(this.getAttribute('unavailable-message') || undefined);
   }
 
   draw(view) {
     this.view = view;
+    this.touched = false;
     this.shadowRoot.innerHTML = renderEditor(view, { noNameMessage: this.getAttribute('no-name-message') || undefined });
     this.sync();
   }
 
-  /** The app's endpoint: {provenance, fields} in, /api/edit's answer out. */
+  /** The app's endpoint: {provenance, fields} in, /api/edit's answer out; null when there is no answer to use. */
   async ask(fields) {
     const endpoint = this.getAttribute('endpoint');
     if (!endpoint) return null;
     try {
       const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ provenance: this.saved, fields }) });
+      // Only /api/edit's own answers count: a refusal is 422. A proxy's 502
+      // or 503 in the same shape is an outage, not a refusal.
+      if (!response.ok && response.status !== 422) return null;
       return await response.json();
     } catch {
       return null;
@@ -325,6 +360,7 @@ export class ProvenanceEditor extends Base {
   changed(ms) {
     // A preview already in flight is for fields that no longer stand.
     this.sequence++;
+    this.touched = true;
     this.sync();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.preview(), ms);
@@ -333,18 +369,22 @@ export class ProvenanceEditor extends Base {
   async preview() {
     const mine = this.sequence;
     const answer = await this.ask(collectFields(this.shadowRoot));
-    if (mine !== this.sequence || !answer) return;
+    if (mine !== this.sequence) return;
     const facts = this.shadowRoot.querySelector('[data-facts]');
-    const error = answer.error?.message ?? '';
-    facts.outerHTML = error ? renderFacts(this.view, { error }) : renderFacts(answer.view, { preview: !!answer.changed });
+    if (!facts) return;
+    const error = answer?.error?.message ?? '';
+    // No answer is not a refusal: say so and leave the form free to send.
+    facts.outerHTML = error ? renderFacts(this.view, { error })
+      : answer?.view ? renderFacts(answer.view, { preview: !!answer.changed })
+      : renderFacts(this.view, { note: NO_PREVIEW });
     const anchor = this.shadowRoot.querySelector('[data-field="part"]');
     if (error) this.internals.setValidity({ customError: true }, error, anchor);
     else this.internals.setValidity({});
   }
 
-  /** Keep the form value and the "use last" buttons in step with the controls. */
+  /** Keep the form value (nothing until touched) and the "use last" buttons in step with the controls. */
   sync() {
-    this.internals.setFormValue(JSON.stringify(collectFields(this.shadowRoot)));
+    this.internals.setFormValue(this.touched ? JSON.stringify(collectFields(this.shadowRoot)) : null);
     const memory = readMemory(this.storageKey);
     for (const row of this.shadowRoot.querySelectorAll('[data-row]')) {
       const button = row.querySelector('[data-use-last]');
