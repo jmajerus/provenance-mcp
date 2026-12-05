@@ -317,7 +317,11 @@ offers; and the reasoning and switch choices.
 **Refusals** (`error.code`): `noAuthorName`, `partInvalid`, `humanWithAgent`,
 `aiWithHuman`, `modeNeedsAgent`, `unknownSystem`, `noPlaceholder`,
 `duplicateSystem`, `nameCollision`, `notInFamily`, `reasoningInvalid`,
-`switchInvalid`, `reviewedByTooLong`.
+`switchInvalid`, `reviewedByTooLong`. Adding an agent under a name a person
+already has is `nameCollision`, and an author whose name is also a system's is
+stored as `{name, kind: human}`. A malformed request is a 400, not a refusal:
+a contributor that is not a name or an object with one, or a field value that
+is not a string.
 
 ### Families
 

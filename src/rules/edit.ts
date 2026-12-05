@@ -101,6 +101,49 @@ function compose(table: Table, slug: string, model: string, tiers: { reasoning: 
 /** A row's model as the picker shows it. */
 const rowModel = (table: Table, c: Contributor) => modelDisplay(table, c) ?? '';
 
+/**
+ * The shape problems in a request's fields, for a 400: every value the editor reads must be a string when
+ * present, so a stray number never reads as "" and clears what it names.
+ */
+export function fieldsProblem(f: unknown): string | null {
+  if (!isObject(f)) return 'fields must be an object.';
+  const strings = (o: Record<string, unknown>, keys: string[], at: string) => {
+    for (const k of keys) if (o[k] !== undefined && typeof o[k] !== 'string') return `${at}.${k} must be a string.`;
+    return null;
+  };
+  const top = strings(f, ['part', 'reviewedBy'], 'fields');
+  if (top) return top;
+  if (f.rows !== undefined) {
+    if (!Array.isArray(f.rows)) return 'fields.rows must be a list of objects.';
+    for (const [i, row] of f.rows.entries()) {
+      if (!isObject(row)) return 'fields.rows must be a list of objects.';
+      if (typeof row.key !== 'string') return `fields.rows[${i}].key must be a string.`;
+      const bad = strings(row, ['system', 'model', 'reasoning', 'switch'], `fields.rows[${i}]`);
+      if (bad) return bad;
+    }
+  }
+  for (const key of ['identify', 'add'] as const) {
+    const v = f[key];
+    if (v === undefined || v === null) continue;
+    if (!isObject(v)) return `fields.${key} must be an object.`;
+    if (typeof v.system !== 'string') return `fields.${key}.system must be a string.`;
+    const bad = strings(v, ['model', 'reasoning', 'switch'], `fields.${key}`);
+    if (bad) return bad;
+  }
+  return null;
+}
+
+/** The shape problem in a provenance the editor can't read, for a 400. Validation codes are /api/credit's. */
+export function provenanceProblem(p: unknown): string | null {
+  if (p === null || p === undefined) return null;
+  if (!isObject(p)) return 'provenance must be an object.';
+  if (p.contributors === undefined) return null;
+  if (!Array.isArray(p.contributors)) return 'provenance.contributors must be a list.';
+  const ok = (c: unknown) => (typeof c === 'string' && c.trim() !== '') || (isObject(c) && typeof c.name === 'string' && c.name.trim() !== '');
+  const bad = p.contributors.findIndex(c => !ok(c));
+  return bad >= 0 ? `provenance.contributors[${bad}] must be a name or an object with a name.` : null;
+}
+
 /** Apply the editor's fields. Throws EditError when the edit can't be made as asked; nothing is changed for you. */
 export function applyEdit(table: Table, provenance: Provenance | null | undefined, f: EditFields,
   o: EditOptions = {}): { provenance: Provenance; changed: boolean } {
@@ -172,13 +215,19 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   // 3. Another agent.
   if (add) {
     const slug = systemSlug(table, add.system);
-    contributors.push(compose(table, slug, str(add.model), { reasoning: reasoningOf(add.reasoning), switch: switchOf(add.switch) }, form));
+    const next = compose(table, slug, str(add.model), { reasoning: reasoningOf(add.reasoning), switch: switchOf(add.switch) }, form);
+    const person = contributors.find(c => !isGenerative(table, c) && sameName(fields(c).name, fields(next).name));
+    if (person) {
+      throw new EditError('nameCollision', `This document already credits a person named "${fields(person).name}"; `
+        + 'an agent of the same name would merge with them.');
+    }
+    contributors.push(next);
     touched = true;
   }
   if (touched) {
-    // Rows that end with the same name are one row: the first keeps its place.
+    // Agent rows that end with the same name are one row: the first keeps its place.
     const seen = new Set<string>();
-    contributors = contributors.filter(c => !seen.has(rowKey(c)) && !!seen.add(rowKey(c)));
+    contributors = contributors.filter(c => !isGenerative(table, c) || (!seen.has(rowKey(c)) && !!seen.add(rowKey(c))));
   }
 
   let next: Provenance = touched ? reconcile(table, { ...before, contributors }, mixedDefault) : { ...before };
@@ -191,7 +240,10 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     if (part !== 'ai' && !you) throw new EditError('noAuthorName', 'There is no name to credit you by.');
     const mode = part === 'reviewed' ? 'ai' : part as Collaboration;
     let list = Array.isArray(next.contributors) ? [...next.contributors] : [];
-    if (NAMES_YOU.has(mode) && !list.some(c => !isGenerative(table, c) && sameName(fields(c).name, you))) list.push(you);
+    // Kept a person even when the name is also a system's ("Claude"): compact keeps the kind only then.
+    if (NAMES_YOU.has(mode) && !list.some(c => !isGenerative(table, c) && sameName(fields(c).name, you))) {
+      list.push(compact(table, { name: you, kind: 'human' }));
+    }
     const hasHuman = list.some(c => !isGenerative(table, c));
     const hasAgent = list.some(c => isGenerative(table, c));
     if (mode === 'human' && hasAgent) {
@@ -250,7 +302,7 @@ export function summaryLine(table: Table, provenance: Provenance, o: CreditParam
   const mode = str(provenance.collaboration);
   const list = Array.isArray(provenance.contributors) ? provenance.contributors : [];
   if (!mode || !list.length) return null;
-  const names = displayNames(table, list, { collapseFamilies: o.collapseFamilies }).map(x => `${x.name} (${x.kind})`);
+  const names = displayNames(table, list, { suffixes: o.suffixes, collapseFamilies: o.collapseFamilies }).map(x => `${x.name} (${x.kind})`);
   const reviewer = str(provenance.reviewedBy);
   return `${mode}: ${names.join('; ')}${reviewer ? `; reviewed by ${reviewer}` : ''}`;
 }

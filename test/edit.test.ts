@@ -134,6 +134,23 @@ test('family rows collapse into one byline entry', () => {
   assert.deepEqual(edit(two, { add: { system: 'claude', model: 'Claude Opus 5' } }).contributors, two.contributors);
 });
 
+test('a person and an agent with the same name stay apart', () => {
+  // An author named like a system is still a person.
+  const p = edit(stamped, { part: 'humanPrimary' }, { ...CC, authorName: 'Codex' });
+  assert.deepEqual(p.contributors, ['Claude', { name: 'Codex', kind: 'human' }]);
+  assert.equal(partOf(table, p, 'Codex'), 'humanPrimary');
+  assert.equal(line(p), 'By Claude, with editorial direction by Codex');
+  // Adding an agent named like a person is refused, never dropped.
+  refused(() => edit({ collaboration: 'humanPrimary', contributors: ['Claude', { name: 'Codex', kind: 'human' }] },
+    { add: { system: 'codex' } }), 'nameCollision');
+});
+
+test('the summary follows the credit options', () => {
+  const p: Provenance = { collaboration: 'ai', contributors: [{ name: 'Cursor (Grok 4.6)', reasoning: 'high' }] };
+  assert.equal(editorView(table, p, CC).summary, 'ai: Cursor (Grok 4.6 High) (generative)');
+  assert.equal(editorView(table, p, { ...CC, suffixes: false }).summary, 'ai: Cursor (Grok 4.6) (generative)');
+});
+
 test('the view names each part by the byline it gives', () => {
   const v = editorView(table, stamped, CC);
   assert.deepEqual(v.parts.map(p => p.label), [
@@ -191,4 +208,12 @@ test('POST /api/edit refuses with a code and the unchanged view', async () => {
   assert.equal((await post({ provenance: stamped, fields: { rows: 'x' } })).status, 400);
   assert.equal((await post({ provenance: stamped, options: { suffixes: 'yes' } })).status, 400);
   assert.equal((await post({ provenance: stamped, options: { modelForm: 'other' } })).status, 400);
+  for (const provenance of [{ contributors: [null] }, { contributors: [42] }, { contributors: 'Claude' }]) {
+    assert.equal((await post({ provenance, options })).status, 400, JSON.stringify(provenance));
+  }
+  const reviewed = { ...stamped, reviewedBy: 'Sam Reviewer' };
+  for (const fields of [{ reviewedBy: 123 }, { part: 1 }, { rows: [{ key: 'claude', reasoning: 2 }] }, { rows: [{ model: 'x' }] },
+    { add: { model: 'x' } }, { identify: { system: 'cursor', model: 5 } }]) {
+    assert.equal((await post({ provenance: reviewed, fields, options })).status, 400, JSON.stringify(fields));
+  }
 });

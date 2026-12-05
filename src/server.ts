@@ -24,7 +24,7 @@ import { reconcile, stamp } from './rules/stamp.js';
 import { identify } from './rules/identify.js';
 import { resolve, fields as contributorFields, type Contributor } from './rules/resolve.js';
 import { bylineName, renderCreditLine, type CreditParams } from './rules/credit.js';
-import { applyEdit, editorView, EditError, type EditFields, type EditOptions } from './rules/edit.js';
+import { applyEdit, editorView, EditError, fieldsProblem, provenanceProblem, type EditFields, type EditOptions } from './rules/edit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
@@ -519,18 +519,9 @@ export function createApp(options: AppOptions) {
     const raw = (body.options ?? {}) as Record<string, unknown>;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new HttpError(400, 'options must be an object.');
     const prov = body.provenance ?? null;
-    if (prov !== null && (typeof prov !== 'object' || Array.isArray(prov))) throw new HttpError(400, 'provenance must be an object.');
-    const edit = body.fields ?? {};
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit)) throw new HttpError(400, 'fields must be an object.');
-    const f = edit as Record<string, unknown>;
-    if (f.rows !== undefined && (!Array.isArray(f.rows) || f.rows.some(r => !r || typeof r !== 'object' || Array.isArray(r)))) {
-      throw new HttpError(400, 'fields.rows must be a list of objects.');
-    }
-    for (const key of ['identify', 'add'] as const) {
-      if (f[key] !== undefined && f[key] !== null && (typeof f[key] !== 'object' || Array.isArray(f[key]))) {
-        throw new HttpError(400, `fields.${key} must be an object.`);
-      }
-    }
+    const f = body.fields ?? {};
+    const problem = provenanceProblem(prov) ?? fieldsProblem(f);
+    if (problem) throw new HttpError(400, problem);
     if (raw.authorName !== undefined && raw.authorName !== null && typeof raw.authorName !== 'string') {
       throw new HttpError(400, 'authorName must be a string.');
     }
