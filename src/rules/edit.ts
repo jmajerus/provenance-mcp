@@ -89,6 +89,8 @@ function systemSlug(table: Table, value: unknown) {
   return slug;
 }
 
+const validKind = (k: unknown) => (k === 'human' || k === 'generative' ? k : null);
+
 /**
  * Compact stored form: derivable fields omitted, and a bare name when nothing else is recorded. With keepKind,
  * the kind is always written and the entry stays an object (options.storeKind).
@@ -97,8 +99,9 @@ function compact(table: Table, entry: Record<string, unknown>, keepKind = false)
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(entry)) if (v !== undefined && v !== null && v !== '') out[k] = v;
   if (keepKind) {
+    // Only a valid kind is kept; anything else ("other") is replaced by the derived one, as resolve() reads it.
     const { kind: _k, ...rest } = out;
-    return { ...out, kind: out.kind ?? resolve(table, rest as Contributor).kind } as Contributor;
+    return { ...out, kind: validKind(out.kind) ?? resolve(table, rest as Contributor).kind } as Contributor;
   }
   if (out.kind !== undefined) {
     const { kind, ...rest } = out;
@@ -224,7 +227,7 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     if (!isGenerative(table, c)) {
       if (!fill) return c;
       // You are a person by sign-in; anyone else is a person only because no system matched.
-      if (fields(c).kind === undefined && !sameName(fields(c).name, o.authorName)) unmatched.push(fields(c).name.trim());
+      if (!validKind(fields(c).kind) && !sameName(fields(c).name, o.authorName)) unmatched.push(fields(c).name.trim());
       return canonical(c, compact(table, { ...fields(c) }, true), '');
     }
     if (!edit) {

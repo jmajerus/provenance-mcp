@@ -324,3 +324,10 @@ test('POST /api/edit takes storeKind, returns unmatched with it, and refuses one
   assert.equal('unmatched' in (await (await post({ provenance, options })).json() as object), false);
   assert.equal((await post({ provenance, options: { ...options, storeKind: 'yes' } })).status, 400);
 });
+
+test('storeKind replaces an invalid stored kind with the derived one', () => {
+  const prov = { collaboration: 'aiPrimary', contributors: [{ name: 'Sam', kind: 'other' }, { name: 'Grok', kind: 'robot' }] } as Provenance;
+  const r = applyEdit(table, prov, {}, { ...CC, storeKind: true, normalize: true });
+  assert.deepEqual(r.provenance.contributors, [{ name: 'Sam', kind: 'human' }, { name: 'Grok', kind: 'generative' }]);
+  assert.deepEqual(r.unmatched, ['Sam']);
+});
