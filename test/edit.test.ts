@@ -218,3 +218,36 @@ test('POST /api/edit refuses with a code and the unchanged view', async () => {
     assert.equal((await post({ provenance: reviewed, fields, options })).status, 400, JSON.stringify(fields));
   }
 });
+
+test('saved and normalised rows are stored as the credit line prints them', () => {
+  const prov: Provenance = {
+    collaboration: 'aiPrimary',
+    contributors: [
+      { name: 'Jane Editor', kind: 'human' },
+      { name: 'Claude Code (Claude Opus 5.5)', reasoning: 'medium' },
+      { name: 'Codex (gpt-6-luna)', reasoning: 'max' },
+    ],
+  } as Provenance;
+  const line = renderCreditLine(table, prov, CC);
+  // Untouched rows stay as stored: posting nothing changes nothing.
+  assert.equal(applyEdit(table, prov, {}, CC).changed, false);
+  // normalize rewrites every recognised row, and the line is unchanged.
+  const all = applyEdit(table, prov, {}, { ...CC, normalize: true });
+  assert.equal(all.changed, true);
+  assert.deepEqual(all.provenance.contributors, [
+    { name: 'Jane Editor', kind: 'human' },
+    { name: 'Claude Code (Opus 5.5)', reasoning: 'medium' },
+    { name: 'Codex (GPT-6 Luna)', reasoning: 'max' },
+  ]);
+  assert.equal(renderCreditLine(table, all.provenance, CC), line);
+  assert.equal(applyEdit(table, all.provenance, {}, { ...CC, normalize: true }).changed, false);
+  // A row resubmitted as the view shows it is rewritten; the other is left alone.
+  const view = editorView(table, prov, CC);
+  const claude = view.rows.find(r => r.system?.slug === 'claude-code')!;
+  const one = applyEdit(table, prov, { rows: [{ key: claude.key, system: 'claude-code', model: claude.model }] }, CC);
+  assert.equal(one.changed, true);
+  assert.deepEqual(one.provenance.contributors?.slice(1), [
+    { name: 'Claude Code (Opus 5.5)', reasoning: 'medium' },
+    { name: 'Codex (gpt-6-luna)', reasoning: 'max' },
+  ]);
+});

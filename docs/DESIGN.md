@@ -295,7 +295,11 @@ keeps the saved credit.
 normalised) and edited together, so a change to one never moves another's
 key. A field left out keeps its value and `""` clears it. `system` may move a
 row to another member of its family, and nothing else. Rows that end with the
-same name merge into the first.
+same name merge into the first. A row named in `rows` is stored as the credit
+line prints it, even when its model only matched the stored text: under
+`modelForm: "label"`, "Claude Code (Claude Opus 5.5)" becomes "Claude Code
+(Opus 5.5)" and "Codex (gpt-6-luna)" becomes "Codex (GPT-6 Luna)". A row not
+named is left exactly as stored.
 
 **Identify** names the unnamed placeholder (`generative assistance`) in place:
 one agent ran, and now it has a name. While the placeholder is the only agent,
@@ -303,7 +307,10 @@ one agent ran, and now it has a name. While the placeholder is the only agent,
 person already has, is refused.
 
 **Options:** `modelForm` is stamp's (`id`, or `label` for "Claude (Opus 5.5)");
-`mixedDefault` is used when contributors change; the credit params, including
+`mixedDefault` is used when contributors change; `normalize: true` rewrites
+every recognised agent row into that stored form, with no other edit needed
+(`changed` says whether any name moved), for a one-off pass over documents
+saved before; the credit params, including
 `suffixes` and `collapseFamilies`, shape the view's `creditLine` and `summary`.
 
 **The view** carries everything an editor shows: `creditLine`; `summary` (the
@@ -951,6 +958,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
 | 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. Retiring a model removes it from pickers and keeps its maker. |
+| 2026-12-05 | The editor stores a saved row as the credit line prints it, and `options.normalize` does so for every row, so an app can render stored names verbatim and match `/api/credit` (Concept Clusters' slim byline renderer). The canonical label drops the family maker name ("Claude Code (Opus 5.5)"), as stamp already wrote it. (John) |
 | 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 

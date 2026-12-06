@@ -534,11 +534,13 @@ export function createApp(options: AppOptions) {
     if (raw.modelForm !== undefined && raw.modelForm !== 'id' && raw.modelForm !== 'label') {
       throw new HttpError(400, 'modelForm must be "id" or "label".');
     }
+    if (raw.normalize !== undefined && typeof raw.normalize !== 'boolean') throw new HttpError(400, 'normalize must be true or false.');
     const t = table.current().table;
     const options: EditOptions = {
       ...creditParams(t, raw),
       ...(typeof raw.authorName === 'string' ? { authorName: raw.authorName } : {}),
       ...(raw.modelForm ? { modelForm: raw.modelForm as 'id' | 'label' } : {}),
+      ...(raw.normalize ? { normalize: true } : {}),
       offers: await offeredLabels(t),
     };
     try {
