@@ -283,3 +283,51 @@ test('POST /api/edit takes normalize, and refuses one that is not a boolean', as
     assert.equal((await post({ provenance, options: { ...options, normalize } })).status, 400, JSON.stringify(normalize));
   }
 });
+
+test('storeKind writes an explicit kind and never a bare name; normalize fills every row and reports the unmatched', () => {
+  const prov = {
+    collaboration: 'aiPrimary',
+    contributors: [
+      'John Majerus', 'Grok', { name: 'Claude (Sonnet 5)' }, { name: 'Cursor', kind: 'generative' },
+      { name: 'Claude', kind: 'human' }, 'Jane Editor',
+    ],
+  } as Provenance;
+  const o: EditOptions = { ...CC, storeKind: true, normalize: true };
+  const r = applyEdit(table, prov, {}, o);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.provenance.contributors, [
+    { name: 'John Majerus', kind: 'human' }, { name: 'Grok', kind: 'generative' },
+    { name: 'Claude (Sonnet 5)', kind: 'generative' }, { name: 'Cursor', kind: 'generative' },
+    { name: 'Claude', kind: 'human' }, { name: 'Jane Editor', kind: 'human' },
+  ]);
+  // Jane Editor is the signed-in author; Claude-the-person already said so.
+  assert.deepEqual(r.unmatched, ['John Majerus']);
+  assert.equal(line(r.provenance), line(prov));
+  assert.equal(r.provenance.collaboration, prov.collaboration);
+  const again = applyEdit(table, r.provenance, {}, o);
+  assert.deepEqual([again.changed, again.unmatched], [false, []]);
+  // Without normalize, only the rows a save writes take a kind.
+  const key = editorView(table, prov, CC).rows.find(x => x.system?.slug === 'claude')!.key;
+  const saved = applyEdit(table, prov, { rows: [{ key, reasoning: 'high' }] }, { ...CC, storeKind: true }).provenance.contributors!;
+  assert.deepEqual(saved[2], { name: 'Claude (Sonnet 5)', reasoning: 'high', kind: 'generative' });
+  assert.equal(saved[0], 'John Majerus');
+  // Without storeKind, the compact form is as before.
+  assert.equal(applyEdit(table, prov, {}, { ...CC, normalize: true }).provenance.contributors![2], 'Claude (Sonnet 5)');
+});
+
+test('POST /api/edit takes storeKind, returns unmatched with it, and refuses one that is not a boolean', async () => {
+  const provenance = { collaboration: 'aiPrimary', contributors: ['John Majerus', 'Grok'] };
+  const r = await (await post({ provenance, options: { ...options, storeKind: true, normalize: true } })).json() as
+    { provenance: Provenance; unmatched: string[] };
+  assert.deepEqual(r.provenance.contributors, [{ name: 'John Majerus', kind: 'human' }, { name: 'Grok', kind: 'generative' }]);
+  assert.deepEqual(r.unmatched, ['John Majerus']);
+  assert.equal('unmatched' in (await (await post({ provenance, options })).json() as object), false);
+  assert.equal((await post({ provenance, options: { ...options, storeKind: 'yes' } })).status, 400);
+});
+
+test('storeKind replaces an invalid stored kind with the derived one', () => {
+  const prov = { collaboration: 'aiPrimary', contributors: [{ name: 'Sam', kind: 'other' }, { name: 'Grok', kind: 'robot' }] } as Provenance;
+  const r = applyEdit(table, prov, {}, { ...CC, storeKind: true, normalize: true });
+  assert.deepEqual(r.provenance.contributors, [{ name: 'Sam', kind: 'human' }, { name: 'Grok', kind: 'generative' }]);
+  assert.deepEqual(r.unmatched, ['Sam']);
+});

@@ -84,6 +84,8 @@ Kind is **derived, not stored**:
 - otherwise the contributor is `human`.
 
 The compact stored form omits anything derivable, such as kind and provider.
+An app whose renderer must not look names up can ask the editor to store kind
+explicitly (`storeKind` on `/api/edit` and `/api/stamp`); a row with no kind stays valid.
 
 ### Collaboration
 
@@ -310,7 +312,11 @@ person already has, is refused.
 `mixedDefault` is used when contributors change; `normalize: true` rewrites
 every recognised agent row into that stored form, with no other edit needed
 (`changed` says whether any name moved), for a one-off pass over documents
-saved before; the credit params, including
+saved before; `storeKind: true` writes every row it stores as an object with
+an explicit `kind`, never a bare name, and with `normalize` gives every row
+one: a name no system matches is stored as `human`, as the credit line reads
+it, and listed in the response's `unmatched` (your own name excepted) for
+someone to check; the credit params, including
 `suffixes` and `collapseFamilies`, shape the view's `creditLine` and `summary`.
 
 **The view** carries everything an editor shows: `creditLine`; `summary` (the
@@ -438,6 +444,7 @@ POST /api/stamp
   "creditWorthy": true,                 // required: the app's own policy decides
   "mixedDefault": "aiPrimary",          // optional, default humanPrimary
   "modelForm": "label",                 // optional: "id" (default) or "label"
+  "storeKind": true,                    // optional: every row written is an object with kind
   "provenance": { ...document's current provenance... },
   "frame": {                            // only what describes the client
     "clientInfo": { "name": "...", "title": "...", "version": "...", "model": "..." },
@@ -504,6 +511,9 @@ POST /api/stamp
     render bylines in-process and in its public build without the match table.
 
   Matching reads both forms, so an app picks one and keeps it.
+- **Explicit kind (`storeKind`):** every row the stamp writes is stored as an
+  object with `kind: "generative"`, never a bare name, as the editor's
+  `storeKind` does; rows it leaves alone stay as stored.
 - **Upsert,** only when `creditWorthy`:
   - the identified system is added, or updated in place: a stamp without a
     model keeps the stored model;
@@ -958,6 +968,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-11-28 | No copies: apps on the cluster query the service live (`/api/credit`, `/api/stamp`, `/api/identify`, `/api/match-table`). iasp-build drops its vendored table and Python port, and builds call `/api/credit`. |
 | 2026-11-28 | Client rules move into the service's database, like the overlay, and the admin page drafts them from probes. A client name equal to a system's slug or label identifies it without a rule. |
 | 2026-11-29 | Picker offers are edited per system or by model assignment. Only recorded offers are served to pickers. The complete alias catalog remains available for credits. Retiring a model removes it from pickers and keeps its maker. |
+| 2026-12-05 | `/api/edit`'s and `/api/stamp`'s `storeKind` store kind explicitly, opt-in, for apps that render bylines with no lookups (Concept Clusters). Kind stays derived by default and a row with no kind stays valid. (John) |
 | 2026-12-05 | The editor stores a saved row as the credit line prints it, and `options.normalize` does so for every row, so an app can render stored names verbatim and match `/api/credit` (Concept Clusters' slim byline renderer). The canonical label drops the family maker name ("Claude Code (Opus 5.5)"), as stamp already wrote it. (John) |
 | 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |

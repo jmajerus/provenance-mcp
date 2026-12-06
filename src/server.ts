@@ -340,10 +340,11 @@ export function createApp(options: AppOptions) {
     }
     const modelForm = body.modelForm ?? 'id';
     if (modelForm !== 'id' && modelForm !== 'label') throw new HttpError(400, 'modelForm must be "id" or "label".');
+    if (body.storeKind !== undefined && typeof body.storeKind !== 'boolean') throw new HttpError(400, 'storeKind must be true or false.');
     const frame = sanitizeFrame(body.frame);
     const result = stamp(table.current().table, {
       frame, provenance: provenance as Provenance | null, creditWorthy: body.creditWorthy, mixedDefault: mixedDefault as Collaboration,
-      modelForm, reviewedNames: await store.reviewedNames(),
+      modelForm, storeKind: body.storeKind === true, reviewedNames: await store.reviewedNames(),
     });
     const c = result.client;
     const record: StampRecord = {
@@ -534,18 +535,21 @@ export function createApp(options: AppOptions) {
     if (raw.modelForm !== undefined && raw.modelForm !== 'id' && raw.modelForm !== 'label') {
       throw new HttpError(400, 'modelForm must be "id" or "label".');
     }
-    if (raw.normalize !== undefined && typeof raw.normalize !== 'boolean') throw new HttpError(400, 'normalize must be true or false.');
+    for (const flag of ['normalize', 'storeKind'] as const) {
+      if (raw[flag] !== undefined && typeof raw[flag] !== 'boolean') throw new HttpError(400, `${flag} must be true or false.`);
+    }
     const t = table.current().table;
     const options: EditOptions = {
       ...creditParams(t, raw),
       ...(typeof raw.authorName === 'string' ? { authorName: raw.authorName } : {}),
       ...(raw.modelForm ? { modelForm: raw.modelForm as 'id' | 'label' } : {}),
       ...(raw.normalize ? { normalize: true } : {}),
+      ...(raw.storeKind ? { storeKind: true } : {}),
       offers: await offeredLabels(t),
     };
     try {
-      const { provenance, changed } = applyEdit(t, prov as Provenance | null, f as EditFields, options);
-      return send(res, 200, { provenance, changed, view: editorView(t, provenance, options) });
+      const { provenance, changed, unmatched } = applyEdit(t, prov as Provenance | null, f as EditFields, options);
+      return send(res, 200, { provenance, changed, ...(options.storeKind ? { unmatched } : {}), view: editorView(t, provenance, options) });
     } catch (error) {
       if (!(error instanceof EditError)) throw error;
       return send(res, 422, { error: { code: error.code, message: error.message }, view: editorView(t, prov as Provenance | null, options) });

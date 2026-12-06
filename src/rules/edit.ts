@@ -49,6 +49,12 @@ export interface EditOptions extends CreditParams {
    * in fields.rows are always rewritten; this reaches the rows nobody touched.
    */
   normalize?: boolean;
+  /**
+   * Store each row it writes as an object with an explicit kind, never a bare name, so a renderer needs no
+   * lookup to tell a person from an agent. With normalize, every row gets one; a name no system matches is
+   * stored as human, as the credit line reads it, and reported in `unmatched`.
+   */
+  storeKind?: boolean;
 }
 
 export class EditError extends Error {
@@ -83,10 +89,20 @@ function systemSlug(table: Table, value: unknown) {
   return slug;
 }
 
-/** Compact stored form: derivable fields omitted, and a bare name when nothing else is recorded. */
-function compact(table: Table, entry: Record<string, unknown>): Contributor {
+const validKind = (k: unknown) => (k === 'human' || k === 'generative' ? k : null);
+
+/**
+ * Compact stored form: derivable fields omitted, and a bare name when nothing else is recorded. With keepKind,
+ * the kind is always written and the entry stays an object (options.storeKind).
+ */
+function compact(table: Table, entry: Record<string, unknown>, keepKind = false): Contributor {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(entry)) if (v !== undefined && v !== null && v !== '') out[k] = v;
+  if (keepKind) {
+    // Only a valid kind is kept; anything else ("other") is replaced by the derived one, as resolve() reads it.
+    const { kind: _k, ...rest } = out;
+    return { ...out, kind: validKind(out.kind) ?? resolve(table, rest as Contributor).kind } as Contributor;
+  }
   if (out.kind !== undefined) {
     const { kind, ...rest } = out;
     if (resolve(table, rest as Contributor).kind === kind) delete out.kind;
@@ -97,11 +113,11 @@ function compact(table: Table, entry: Record<string, unknown>): Contributor {
 
 /** A generative contributor for a system and model, in the stored form asked for. */
 function compose(table: Table, slug: string, model: string, tiers: { reasoning: string; switch: string },
-  form: 'id' | 'label'): Contributor {
+  form: 'id' | 'label', keepKind = false): Contributor {
   const label = table.systemsBySlug.get(slug)?.label ?? slug;
-  if (!model) return compact(table, { name: label, ...tiers });
-  if (form === 'label') return compact(table, { name: bylineName(table, { name: label, model }), ...tiers });
-  return compact(table, { name: label, model: resolve(table, { name: label, model }).model.id ?? model, ...tiers });
+  if (!model) return compact(table, { name: label, ...tiers }, keepKind);
+  if (form === 'label') return compact(table, { name: bylineName(table, { name: label, model }), ...tiers }, keepKind);
+  return compact(table, { name: label, model: resolve(table, { name: label, model }).model.id ?? model, ...tiers }, keepKind);
 }
 
 /** A row's model as the picker offers it: its catalog label ("Claude Opus 5"), else as the byline shows it. */
@@ -152,10 +168,12 @@ export function provenanceProblem(p: unknown): string | null {
 
 /** Apply the editor's fields. Throws EditError when the edit can't be made as asked; nothing is changed for you. */
 export function applyEdit(table: Table, provenance: Provenance | null | undefined, f: EditFields,
-  o: EditOptions = {}): { provenance: Provenance; changed: boolean } {
+  o: EditOptions = {}): { provenance: Provenance; changed: boolean; unmatched: string[] } {
   const before: Provenance = isObject(provenance) ? provenance : {};
   const mixedDefault: Collaboration = o.mixedDefault ?? 'humanPrimary';
   const form = o.modelForm ?? 'id';
+  const keep = !!o.storeKind;
+  const unmatched: string[] = [];
   let contributors: Contributor[] = Array.isArray(before.contributors) ? [...before.contributors] : [];
   let touched = false;
 
@@ -177,7 +195,7 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
       throw new EditError('duplicateSystem', `${label} is already a contributor on this document.`);
     }
     const old = fields(contributors[placeholder]);
-    const next = compose(table, slug, str(identify.model), { reasoning: str(old.reasoning), switch: str(old.switch) }, form);
+    const next = compose(table, slug, str(identify.model), { reasoning: str(old.reasoning), switch: str(old.switch) }, form, keep);
     // Same name across kinds would merge a person and an agent into one entry.
     const other = contributors.find((c, i) => i !== placeholder && sameName(fields(c).name, fields(next).name));
     if (other) {
@@ -197,7 +215,7 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   const canonical = (c: Contributor, next: Contributor, model: string) => {
     // An unlisted model stays unlisted while it is still the row's model: the marker is what resolve() reads.
     if (fields(c).unlisted === true && N(model) === N(rowModel(table, c))) {
-      next = compact(table, { ...fields(next), unlisted: true });
+      next = compact(table, { ...fields(next), unlisted: true }, keep);
     }
     if (JSON.stringify(next) === JSON.stringify(c)) return c;
     touched = true;
@@ -205,13 +223,19 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   };
   contributors = contributors.map(c => {
     const edit = edits.get(rowKey(c));
-    if (!isGenerative(table, c)) return c;
+    const fill = o.normalize && keep;
+    if (!isGenerative(table, c)) {
+      if (!fill) return c;
+      // You are a person by sign-in; anyone else is a person only because no system matched.
+      if (!validKind(fields(c).kind) && !sameName(fields(c).name, o.authorName)) unmatched.push(fields(c).name.trim());
+      return canonical(c, compact(table, { ...fields(c) }, true), '');
+    }
     if (!edit) {
       const slug = o.normalize ? resolve(table, c).system.slug : null;
-      if (!slug) return c;
+      if (!slug) return fill ? canonical(c, compact(table, { ...fields(c) }, true), '') : c;
       const e = fields(c);
       const model = rowModel(table, c);
-      return canonical(c, compose(table, slug, model, { reasoning: str(e.reasoning), switch: str(e.switch) }, form), model);
+      return canonical(c, compose(table, slug, model, { reasoning: str(e.reasoning), switch: str(e.switch) }, form, keep), model);
     }
     const e = fields(c) as Record<string, unknown>;
     const current = resolve(table, c).system.slug;
@@ -231,16 +255,16 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     if (!slug) {
       if (reasoning === str(e.reasoning) && sw === str(e.switch)) return c;
       touched = true;
-      return compact(table, { ...e, reasoning, switch: sw });
+      return compact(table, { ...e, reasoning, switch: sw }, keep);
     }
     // A saved row is stored as the credit line prints it, even when its model only matched the old text.
-    return canonical(c, compose(table, slug, model, { reasoning, switch: sw }, form), model);
+    return canonical(c, compose(table, slug, model, { reasoning, switch: sw }, form, keep), model);
   });
 
   // 3. Another agent.
   if (add) {
     const slug = systemSlug(table, add.system);
-    const next = compose(table, slug, str(add.model), { reasoning: reasoningOf(add.reasoning), switch: switchOf(add.switch) }, form);
+    const next = compose(table, slug, str(add.model), { reasoning: reasoningOf(add.reasoning), switch: switchOf(add.switch) }, form, keep);
     const person = contributors.find(c => !isGenerative(table, c) && sameName(fields(c).name, fields(next).name));
     if (person) {
       throw new EditError('nameCollision', `This document already credits a person named "${fields(person).name}"; `
@@ -267,7 +291,7 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     let list = Array.isArray(next.contributors) ? [...next.contributors] : [];
     // Kept a person even when the name is also a system's ("Claude"): compact keeps the kind only then.
     if (NAMES_YOU.has(mode) && !list.some(c => !isGenerative(table, c) && sameName(fields(c).name, you))) {
-      list.push(compact(table, { name: you, kind: 'human' }));
+      list.push(compact(table, { name: you, kind: 'human' }, keep));
     }
     const hasHuman = list.some(c => !isGenerative(table, c));
     const hasAgent = list.some(c => isGenerative(table, c));
@@ -297,7 +321,7 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     else delete next.reviewedBy;
   }
 
-  return { provenance: next, changed: JSON.stringify(next) !== JSON.stringify(before) };
+  return { provenance: next, changed: JSON.stringify(next) !== JSON.stringify(before), unmatched };
 }
 
 /** The part a provenance gives you: a mode naming a person is yours only when that person is you. */

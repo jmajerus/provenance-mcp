@@ -19,6 +19,11 @@ export interface StampInput {
    * renders without the match table.
    */
   modelForm?: 'id' | 'label';
+  /**
+   * Store every row the stamp writes as an object with kind "generative", never a bare name, so a renderer
+   * needs no lookup (the editor's storeKind). Rows the stamp leaves alone stay as stored.
+   */
+  storeKind?: boolean;
   /** Client names a reviewer mapped to a system (normalised name → slug). */
   reviewedNames?: ReadonlyMap<string, string>;
 }
@@ -85,6 +90,8 @@ export function stamp(table: Table, input: StampInput): StampResult {
   const client = identify(table, input.frame, input.reviewedNames);
   const mixedDefault = input.mixedDefault ?? 'humanPrimary';
   const form = input.modelForm ?? 'id';
+  // Every row a stamp writes is a system's, so its kind is always generative.
+  const kinded = (c: Contributor): Contributor => (input.storeKind ? { ...fields(c), kind: 'generative' } : c);
   const before: Provenance = isObject(input.provenance) ? input.provenance : {};
   const contributors: Contributor[] = Array.isArray(before.contributors) ? [...before.contributors] : [];
   const rows = contributors.map(c => ({ c, r: resolve(table, c) }));
@@ -122,20 +129,20 @@ export function stamp(table: Table, input: StampInput): StampResult {
       if (familyRows.length) {
         // Claude rows are the editor's: a stamp only adds a row for a model no Claude row has yet.
         if ((m.id || m.written) && !familyRows.some(sameModel)) {
-          contributors.push(entryFor(table, label, m, reasoning, form));
+          contributors.push(kinded(entryFor(table, label, m, reasoning, form)));
           changed = true;
         }
       } else {
         const index = rows.findIndex(x => x.r.kind === 'generative' && x.r.system.slug === slug);
         if (index < 0) {
-          contributors.push(entryFor(table, label, m, reasoning, form));
+          contributors.push(kinded(entryFor(table, label, m, reasoning, form)));
           changed = true;
         } else if (m.id || m.written || reasoning) {
           const existing = { ...(fields(contributors[index]) as Record<string, unknown>) };
           const next = (m.id || m.written)
             ? (sameModel(rows[index]) && !reasoning ? contributors[index]
-              : entryFor(table, label, m, reasoning, form, { ...existing, name: undefined }))
-            : compact({ ...existing, reasoning: reasoning ?? existing.reasoning });
+              : kinded(entryFor(table, label, m, reasoning, form, { ...existing, name: undefined })))
+            : kinded(compact({ ...existing, reasoning: reasoning ?? existing.reasoning }));
           if (JSON.stringify(next) !== JSON.stringify(contributors[index])) { contributors[index] = next; changed = true; }
         }
       }

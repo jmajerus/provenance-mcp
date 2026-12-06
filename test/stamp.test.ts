@@ -273,3 +273,28 @@ test('POST /api/credit: params, errors and malformed input', async () => {
   assert.equal((await credit({ provenance: {}, params: { mixedDefault: 'mostly' } })).status, 400);
   assert.equal((await credit([])).status, 400);
 });
+
+test('storeKind: every row a stamp writes is an object with kind generative; rows it leaves alone stay as stored', () => {
+  const frame = { clientInfo: { name: 'codex-mcp-client' }, meta: { 'x-codex-turn-metadata': { model: 'gpt-6-sol' } } };
+  const prov = { collaboration: 'aiPrimary' as const, contributors: ['John Majerus', 'Cursor'] };
+  const r = stamp(table, { frame, provenance: prov, creditWorthy: true, modelForm: 'label', mixedDefault: 'aiPrimary', storeKind: true });
+  assert.deepEqual(r.provenance.contributors, ['John Majerus', 'Cursor', { name: 'Codex (GPT-6 Sol)', kind: 'generative' }]);
+  // Updated in place with reasoning: still kinded. Restamped unchanged: left exactly as stored.
+  const high = stamp(table, { frame: { ...frame, meta: { 'x-codex-turn-metadata': { model: 'gpt-6-sol', reasoning_effort: 'high' } } },
+    provenance: { contributors: ['Codex (GPT-6 Sol)'] }, creditWorthy: true, modelForm: 'label', storeKind: true });
+  assert.equal(JSON.stringify(high.provenance.contributors).includes('"kind":"generative"'), true);
+  const same = stamp(table, { frame, provenance: r.provenance, creditWorthy: true, modelForm: 'label', mixedDefault: 'aiPrimary', storeKind: true });
+  assert.equal(same.changed, false);
+  // A model-less stamp still writes an object, not a bare "Claude".
+  const bare = stamp(table, { frame: { clientInfo: { name: 'claude-code' } }, creditWorthy: true, storeKind: true });
+  assert.deepEqual(bare.provenance.contributors, [{ name: 'Claude', kind: 'generative' }]);
+  // Without storeKind, the compact form is as before.
+  assert.deepEqual(stamp(table, { frame: { clientInfo: { name: 'claude-code' } }, creditWorthy: true }).provenance.contributors, ['Claude']);
+});
+
+test('POST /api/stamp takes storeKind and refuses one that is not a boolean', async () => {
+  const body = { app: 'test-app', creditWorthy: true, frame: { clientInfo: { name: 'claude-code' } }, provenance: { contributors: ['John Majerus'] } };
+  const r = await (await post({ ...body, storeKind: true })).json() as { provenance: { contributors: unknown[] } };
+  assert.deepEqual(r.provenance.contributors, ['John Majerus', { name: 'Claude', kind: 'generative' }]);
+  assert.equal((await post({ ...body, storeKind: 'yes' })).status, 400);
+});
