@@ -530,7 +530,9 @@ POST /api/stamp
   no generative contributor is on record. The client name is queued as a
   sighting.
 - **Identify only:** `POST /api/identify {frame}` returns `{client}` for calls
-  that write nothing, such as CC's agent reviews. It writes no stamp row,
+  that write nothing, such as CC's agent reviews. `client.label` is the
+  credited system's display label ("Claude" for `claude`), null when
+  unidentified. It writes no stamp row,
   though an unidentified client name still becomes a sighting. With
   `observe: false` (a caller replaying a stamp it stored as unidentified) it
   records no sighting, and an unidentified answer adds `sighting: {status}`

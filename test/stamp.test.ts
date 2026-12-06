@@ -217,10 +217,11 @@ test('POST /api/identify names the client without a stamp row; unknown names sti
   const before = (await store.listStamps(1000)).length;
   const res = await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ frame: { oauth: { redirectUri: CLAUDE_AI }, clientInfo: { name: 'claude-code' } } }) });
-  const body = await res.json() as { client: { system: string; via: string } };
-  assert.deepEqual([res.status, body.client.system, body.client.via], [200, 'claude', 'redirectUri']);
-  await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ frame: { clientInfo: { name: 'Reviewer Bot' } } }) });
+  const body = await res.json() as { client: { system: string; via: string; label: string | null } };
+  assert.deepEqual([res.status, body.client.system, body.client.via, body.client.label], [200, 'claude', 'redirectUri', 'Claude']);
+  const unknown = await (await fetch(`${base}/api/identify`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ frame: { clientInfo: { name: 'Reviewer Bot' } } }) })).json() as { client: { system: null; label: null } };
+  assert.deepEqual([unknown.client.system, unknown.client.label], [null, null]);
   assert.equal((await store.listStamps(1000)).length, before, 'no stamp rows');
   assert.ok((await store.getSighting('reviewer bot')));
 });
