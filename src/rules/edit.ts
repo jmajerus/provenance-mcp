@@ -43,6 +43,12 @@ export interface EditOptions extends CreditParams {
   modelForm?: 'id' | 'label';
   /** Picker offers, by system slug: the model labels a row may choose from. */
   offers?: Record<string, string[]>;
+  /**
+   * Rewrite every recognised agent row into its canonical stored form, the one the credit line prints
+   * ("Claude Code (Claude Opus 5.5)" becomes "Claude Code (Opus 5.5)" under modelForm 'label'). Rows named
+   * in fields.rows are always rewritten; this reaches the rows nobody touched.
+   */
+  normalize?: boolean;
 }
 
 export class EditError extends Error {
@@ -188,9 +194,25 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   for (const row of Array.isArray(f.rows) ? f.rows : []) {
     if (isObject(row) && str(row.key) && N(row.key) !== renamed) edits.set(N(row.key), row);
   }
+  const canonical = (c: Contributor, next: Contributor, model: string) => {
+    // An unlisted model stays unlisted while it is still the row's model: the marker is what resolve() reads.
+    if (fields(c).unlisted === true && N(model) === N(rowModel(table, c))) {
+      next = compact(table, { ...fields(next), unlisted: true });
+    }
+    if (JSON.stringify(next) === JSON.stringify(c)) return c;
+    touched = true;
+    return next;
+  };
   contributors = contributors.map(c => {
     const edit = edits.get(rowKey(c));
-    if (!edit || !isGenerative(table, c)) return c;
+    if (!isGenerative(table, c)) return c;
+    if (!edit) {
+      const slug = o.normalize ? resolve(table, c).system.slug : null;
+      if (!slug) return c;
+      const e = fields(c);
+      const model = rowModel(table, c);
+      return canonical(c, compose(table, slug, model, { reasoning: str(e.reasoning), switch: str(e.switch) }, form), model);
+    }
     const e = fields(c) as Record<string, unknown>;
     const current = resolve(table, c).system.slug;
     const reasoning = edit.reasoning === undefined ? str(e.reasoning) : reasoningOf(edit.reasoning);
@@ -205,11 +227,14 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
       slug = target;
     }
     const model = current && edit.model !== undefined ? str(edit.model) : rowModel(table, c);
-    if (slug === current && N(model) === N(rowModel(table, c)) && reasoning === str(e.reasoning) && sw === str(e.switch)) return c;
-    touched = true;
     // The placeholder and agents no table knows keep their name; only reasoning and switch change.
-    if (!slug) return compact(table, { ...e, reasoning, switch: sw });
-    return compose(table, slug, model, { reasoning, switch: sw }, form);
+    if (!slug) {
+      if (reasoning === str(e.reasoning) && sw === str(e.switch)) return c;
+      touched = true;
+      return compact(table, { ...e, reasoning, switch: sw });
+    }
+    // A saved row is stored as the credit line prints it, even when its model only matched the old text.
+    return canonical(c, compose(table, slug, model, { reasoning, switch: sw }, form), model);
   });
 
   // 3. Another agent.
