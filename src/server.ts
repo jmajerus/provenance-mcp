@@ -454,7 +454,10 @@ export function createApp(options: AppOptions) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be an object.');
     if (body.observe !== undefined && typeof body.observe !== 'boolean') throw new HttpError(400, 'observe must be a boolean.');
     const frame = sanitizeFrame(body.frame);
-    const client = identify(table.current().table, frame, await store.reviewedNames());
+    const t = table.current().table;
+    const identity = identify(t, frame, await store.reviewedNames());
+    // The credited system's display label beside its slug, so a caller needs no table of its own.
+    const client = { ...identity, label: identity.system ? t.systemsBySlug.get(identity.system)?.label ?? null : null };
     const name = frame.clientInfo?.name;
     if (!client.system && name) {
       if (body.observe === false) {
