@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
+import { fields, resolve } from '../src/rules/resolve.js';
 import { renderCreditLine } from '../src/rules/credit.js';
 import { applyEdit, editorView, EditError, partOf, type EditFields, type EditOptions } from '../src/rules/edit.js';
 import type { Provenance } from '../src/rules/collaboration.js';
@@ -250,4 +251,35 @@ test('saved and normalised rows are stored as the credit line prints them', () =
     { name: 'Claude Code (Opus 5.5)', reasoning: 'medium' },
     { name: 'Codex (gpt-6-luna)', reasoning: 'max' },
   ]);
+});
+
+test('canonical rows keep an unlisted model unlisted, until the model changes', () => {
+  const prov: Provenance = { collaboration: 'ai', contributors: [{ name: 'Cursor (Grok 9 Preview)', unlisted: true }] } as Provenance;
+  const match = (p: Provenance) => resolve(table, p.contributors![0]).model.match;
+  assert.equal(match(prov), 'unlisted');
+  // Already canonical in label form: normalising changes nothing.
+  assert.equal(applyEdit(table, prov, {}, { ...CC, normalize: true }).changed, false);
+  // Into id form, the marker comes along.
+  const ids = applyEdit(table, prov, {}, { ...CC, modelForm: 'id', normalize: true }).provenance;
+  assert.deepEqual(ids.contributors, [{ name: 'Cursor', model: 'Grok 9 Preview', unlisted: true }]);
+  assert.equal(match(ids), 'unlisted');
+  // A saved row with the same model keeps it; a new model drops it.
+  const key = editorView(table, prov, CC).rows[0].key;
+  assert.deepEqual(edit(prov, { rows: [{ key, reasoning: 'high' }] }).contributors,
+    [{ name: 'Cursor (Grok 9 Preview)', unlisted: true, reasoning: 'high' }]);
+  assert.equal(fields(edit(prov, { rows: [{ key, model: 'Grok 4.6' }] }).contributors![0]).unlisted, undefined);
+});
+
+test('POST /api/edit takes normalize, and refuses one that is not a boolean', async () => {
+  const provenance = { collaboration: 'ai', contributors: [{ name: 'Codex (gpt-6-luna)', reasoning: 'max' }] };
+  const plain = await (await post({ provenance, options })).json() as { changed: boolean };
+  assert.equal(plain.changed, false);
+  const res = await post({ provenance, options: { ...options, normalize: true } });
+  assert.equal(res.status, 200);
+  const r = await res.json() as { provenance: Provenance; changed: boolean };
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.provenance.contributors, [{ name: 'Codex (GPT-6 Luna)', reasoning: 'max' }]);
+  for (const normalize of ['yes', 1, null]) {
+    assert.equal((await post({ provenance, options: { ...options, normalize } })).status, 400, JSON.stringify(normalize));
+  }
 });
