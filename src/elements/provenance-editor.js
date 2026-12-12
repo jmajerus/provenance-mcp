@@ -22,6 +22,10 @@
 // `unavailable-message` and its "unavailable" slot (the app's read-only byline, say) and posts nothing;
 // a preview that gets no answer says so and leaves the form valid.
 //
+// Remove: every agent row, and every person credited other than you, has a button that marks it for removal
+// (and undoes that). A marked row's controls are disabled and its key is posted in `remove`. You are taken
+// off by choosing a part that names no contributor (None, Reviewed it), not by a button.
+//
 // "use last": on submit it remembers, per drafting client, the model, reasoning, switch and family member
 // set on each row, in this browser. A row whose fields are blank and agree with that memory gets a button
 // that fills them; nothing is filled until it's clicked.
@@ -50,6 +54,9 @@ export const STYLE = `
   .meta { color: #666; font-size: 0.9em; }
   button.use-last { padding: 3px 10px; border-radius: 999px; border: 1px solid #93c5fd; background: #eff6ff; color: #1d4ed8;
     font-size: 0.9em; cursor: pointer; }
+  button.remove { padding: 3px 10px; margin-left: 8px; border-radius: 4px; border: 1px solid #ddd; background: none; color: #666;
+    font-size: 0.9em; cursor: pointer; }
+  [data-removed] .host, [data-removed] .person { text-decoration: line-through; color: #999; }
 `;
 
 /** The read-only lines: the provenance as recorded and the byline derived from it, or why an edit is refused. */
@@ -105,7 +112,16 @@ function rowHtml(view, row, i) {
     ${host}${model}
     <span class="pair"><label class="label" for="reasoning-${i}">reasoning</label><select id="reasoning-${i}" data-field="reasoning">${options(view.reasoning ?? [], row.reasoning, '(not set)')}</select></span>
     <span class="pair"><label class="label" for="switch-${i}">switch</label><select id="switch-${i}" data-field="switch">${options(view.switches ?? [], row.switch, '(not set)')}</select></span>
-    ${memberControl(row, i)}<button type="button" class="use-last" data-use-last hidden></button>
+    ${memberControl(row, i)}<button type="button" class="use-last" data-use-last hidden></button>${removeButton(row.unnamed ? row.name : row.system?.label ?? row.name)}
+  </div>`;
+}
+
+const removeButton = name => `<button type="button" class="remove" data-remove aria-label="Remove ${escapeHtml(name)}">remove</button>`;
+
+/** A person credited other than you: a name and a remove button, nothing to edit. */
+function personHtml(person) {
+  return `<div class="row" part="row person" data-person data-key="${escapeHtml(person.key)}">
+    <span class="host person">${escapeHtml(person.name)}</span><span class="meta">${person.you ? 'person (you)' : 'person'}</span>${removeButton(person.name)}
   </div>`;
 }
 
@@ -143,7 +159,8 @@ export function renderEditor(view, { noNameMessage = 'No name to credit you by.'
   return `<style>${STYLE}</style>
   <slot name="intro"></slot>
   ${renderFacts(view)}
-  <div class="rows">${(view.rows ?? []).map((row, i) => rowHtml(view, row, i)).join('')}${addRowHtml(view)}</div>
+  <div class="rows">${(view.rows ?? []).map((row, i) => rowHtml(view, row, i)).join('')}${
+    (view.people ?? []).map(personHtml).join('')}${addRowHtml(view)}</div>
   <slot name="notes"></slot>
   <div class="field">
     <span class="pair"><label class="label" for="part">your part</label><select id="part" data-field="part">${
@@ -165,7 +182,10 @@ export function collectFields(root) {
   const part = value(root, 'part')?.value;
   if (part) fields.part = part;
   const rows = [];
+  const remove = [];
+  for (const row of root.querySelectorAll('[data-person][data-removed]')) remove.push(row.dataset.key);
   for (const row of root.querySelectorAll('[data-row]:not([data-add])')) {
+    if (row.hasAttribute('data-removed')) { remove.push(row.dataset.key); continue; }
     const edit = { key: row.dataset.key };
     for (const field of ['model', 'reasoning', 'switch']) {
       const control = value(row, field);
@@ -178,6 +198,7 @@ export function collectFields(root) {
     rows.push(edit);
   }
   if (rows.length) fields.rows = rows;
+  if (remove.length) fields.remove = remove;
   const add = root.querySelector('[data-row][data-add]');
   const addSystem = add && value(add, 'add')?.value;
   if (addSystem) fields.add = { system: addSystem, model: value(add, 'model')?.value ?? '' };
@@ -205,9 +226,20 @@ function rowMemoryKey(row, view) {
 }
 const findOption = (select, v) => [...select.options].find(o => o.value.toLowerCase() === String(v).toLowerCase());
 
+/** Mark a row for removal, or undo that: its controls are disabled while it is marked. */
+export function toggleRemoved(row) {
+  const removed = !row.hasAttribute('data-removed');
+  row.toggleAttribute('data-removed', removed);
+  for (const control of row.querySelectorAll('select, input')) control.disabled = removed;
+  const button = row.querySelector('[data-remove]');
+  button.textContent = removed ? 'undo remove' : 'remove';
+  button.setAttribute('aria-pressed', String(removed));
+  return removed;
+}
+
 /** What one click would fill on a row, or null when memory adds nothing or contradicts a value set. */
 export function useLastPlan(row, remembered) {
-  if (!remembered) return null;
+  if (!remembered || row.hasAttribute('data-removed')) return null;
   const fills = [];
   for (const field of ['model', 'reasoning', 'switch']) {
     const select = row.querySelector(`[data-field="${field}"]`);
@@ -277,6 +309,12 @@ export class ProvenanceEditor extends Base {
     });
     root.addEventListener('input', event => { if (event.target.type === 'text') this.changed(400); });
     root.addEventListener('click', event => {
+      const remove = event.target.closest('[data-remove]');
+      if (remove) {
+        toggleRemoved(remove.closest('[data-row], [data-person]'));
+        this.changed(0);
+        return;
+      }
       const button = event.target.closest('[data-use-last]');
       if (!button) return;
       const row = button.closest('[data-row]');
@@ -409,7 +447,7 @@ export class ProvenanceEditor extends Base {
     const memory = readMemory(this.storageKey);
     for (const row of this.shadowRoot.querySelectorAll('[data-row]')) {
       const key = rowMemoryKey(row, this.view);
-      if (!key) continue;
+      if (!key || row.hasAttribute('data-removed')) continue;
       const values = {};
       for (const field of ['model', 'reasoning', 'switch']) {
         const control = row.querySelector(`[data-field="${field}"]`);

@@ -80,6 +80,47 @@ test('a part that names you needs a name, and the mode is never changed to one t
   assert.equal(edit(stamped, { part: 'ai' }, { ...CC, authorName: '' }).collaboration, 'ai', '"None" names no one');
 });
 
+test('a part that names no contributor takes you off', () => {
+  // Credited yourself by mistake: "None" undoes it.
+  const mistaken = edit(stamped, { part: 'humanPrimary' });
+  assert.deepEqual(edit(mistaken, { part: 'ai' }), stamped);
+  assert.deepEqual(edit(mistaken, { part: 'reviewed' }), { ...stamped, reviewedBy: 'Jane Editor' });
+  // Stored with a kind, or spelled differently, it is still you.
+  assert.deepEqual(edit({ collaboration: 'aiPrimary', contributors: ['Claude', { name: 'jane  editor', kind: 'human' }] }, { part: 'ai' }), stamped);
+  // Anyone else stays, and still blocks "None".
+  refused(() => edit({ collaboration: 'humanPrimary', contributors: ['Claude', 'Jane Editor', 'Pat Other'] }, { part: 'ai' }), 'aiWithHuman');
+  // With no agent to leave behind, it is the agent that is missing.
+  refused(() => edit({ collaboration: 'human', contributors: ['Jane Editor'] }, { part: 'ai' }), 'modeNeedsAgent');
+});
+
+test('remove takes off agents and people by row key', () => {
+  const p: Provenance = { collaboration: 'humanPrimary', contributors: ['Claude (Opus 5)', 'Cursor', 'Pat Other'] };
+  assert.deepEqual(edit(p, { remove: ['Pat Other'] }), { collaboration: 'ai', contributors: ['Claude (Opus 5)', 'Cursor'] },
+    'no person left: the mode follows');
+  assert.deepEqual(edit(p, { remove: ['cursor'] }).contributors, ['Claude (Opus 5)', 'Pat Other']);
+  // A removed row's edits go with it; a key nobody has is ignored.
+  assert.deepEqual(edit(p, { remove: ['cursor', 'nobody'], rows: [{ key: 'cursor', model: 'Grok 4.6' }] }).contributors,
+    ['Claude (Opus 5)', 'Pat Other']);
+  // Remove one client and add another in one save.
+  assert.deepEqual(edit(stamped, { remove: ['claude'], add: { system: 'codex' } }), { collaboration: 'ai', contributors: ['Codex'] });
+  // The placeholder can go too, once another agent stands.
+  assert.deepEqual(edit({ collaboration: 'ai', contributors: [{ name: 'generative assistance', kind: 'generative' }, 'Cursor'] },
+    { remove: ['generative assistance'] }).contributors, ['Cursor']);
+  // Remove someone else, then take your part.
+  assert.deepEqual(edit({ collaboration: 'humanPrimary', contributors: ['Claude', 'Pat Other'] }, { remove: ['pat other'], part: 'ai' }), stamped);
+  refused(() => edit(stamped, { remove: ['claude'] }), 'noContributors');
+  refused(() => edit(p, { remove: ['claude (opus 5)', 'cursor', 'pat other'] }), 'noContributors');
+});
+
+test('the view lists the people other than you, and you while your part does not name you', () => {
+  const people = (p: Provenance) => editorView(table, p, CC).people;
+  assert.deepEqual(people({ collaboration: 'humanPrimary', contributors: ['Claude', 'Jane Editor', 'Pat Other'] }),
+    [{ key: 'pat other', name: 'Pat Other', you: false }]);
+  assert.deepEqual(people(stamped), []);
+  // A saved mode that names no one, yet credits you: you are a row to remove.
+  assert.deepEqual(people({ collaboration: 'ai', contributors: ['Claude', 'Jane Editor'] }), [{ key: 'jane editor', name: 'Jane Editor', you: true }]);
+});
+
 test('a saved part is yours only when its person is you', () => {
   const other: Provenance = { collaboration: 'humanPrimary', contributors: ['Claude', 'Pat Other'] };
   assert.equal(partOf(table, other, 'Jane Editor'), '');
@@ -215,7 +256,7 @@ test('POST /api/edit refuses with a code and the unchanged view', async () => {
   }
   const reviewed = { ...stamped, reviewedBy: 'Sam Reviewer' };
   for (const fields of [{ reviewedBy: 123 }, { part: 1 }, { rows: [{ key: 'claude', reasoning: 2 }] }, { rows: [{ model: 'x' }] },
-    { add: { model: 'x' } }, { identify: { system: 'cursor', model: 5 } }]) {
+    { add: { model: 'x' } }, { identify: { system: 'cursor', model: 5 } }, { remove: 'claude' }, { remove: ['claude', 3] }]) {
     assert.equal((await post({ provenance: reviewed, fields, options })).status, 400, JSON.stringify(fields));
   }
 });

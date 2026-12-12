@@ -34,6 +34,8 @@ export interface EditFields {
   add?: { system: string; model?: string; reasoning?: string; switch?: string };
   /** A reviewer other than you; "" removes one. Ignored when your part is "reviewed". */
   reviewedBy?: string;
+  /** Contributors to take off, agents or people, by row key. A key no contributor has is ignored. */
+  remove?: string[];
 }
 
 export interface EditOptions extends CreditParams {
@@ -135,6 +137,9 @@ export function fieldsProblem(f: unknown): string | null {
   };
   const top = strings(f, ['part', 'reviewedBy'], 'fields');
   if (top) return top;
+  if (f.remove !== undefined && (!Array.isArray(f.remove) || f.remove.some(k => typeof k !== 'string'))) {
+    return 'fields.remove must be a list of strings.';
+  }
   if (f.rows !== undefined) {
     if (!Array.isArray(f.rows)) return 'fields.rows must be a list of objects.';
     for (const [i, row] of f.rows.entries()) {
@@ -176,6 +181,16 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   const unmatched: string[] = [];
   let contributors: Contributor[] = Array.isArray(before.contributors) ? [...before.contributors] : [];
   let touched = false;
+
+  // 0. Take off the rows asked: what follows never sees them, so a removed row's edits are dropped with it.
+  const removing = new Set((Array.isArray(f.remove) ? f.remove : []).map(k => N(k)).filter(Boolean));
+  if (removing.size) {
+    const kept = contributors.filter(c => !removing.has(rowKey(c)));
+    if (kept.length !== contributors.length) {
+      contributors = kept;
+      touched = true;
+    }
+  }
 
   // 1. Name the placeholder in place: one agent ran, and now it has a name.
   let add = isObject(f.add) && str(f.add.system) ? f.add : undefined;
@@ -293,6 +308,8 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     if (NAMES_YOU.has(mode) && !list.some(c => !isGenerative(table, c) && sameName(fields(c).name, you))) {
       list.push(compact(table, { name: you, kind: 'human' }, keep));
     }
+    // A part that names no contributor (None, Reviewed it) takes you off: the undo of the line above.
+    if (!NAMES_YOU.has(mode) && you) list = list.filter(c => isGenerative(table, c) || !sameName(fields(c).name, you));
     const hasHuman = list.some(c => !isGenerative(table, c));
     const hasAgent = list.some(c => isGenerative(table, c));
     if (mode === 'human' && hasAgent) {
@@ -309,6 +326,12 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
     }
     next = { ...next, collaboration: mode, contributors: list };
     if (part === 'reviewed') next.reviewedBy = you;
+  }
+
+  // Credit with no one in it is not a credit: removing the last contributor is refused, not saved empty.
+  const left = Array.isArray(next.contributors) ? next.contributors.length : 0;
+  if (!left && Array.isArray(before.contributors) && before.contributors.length) {
+    throw new EditError('noContributors', 'This would remove every contributor. Keep one, or add a drafting client first.');
   }
 
   // 5. A reviewer other than you.
@@ -379,6 +402,10 @@ export function editorView(table: Table, provenance: Provenance | null | undefin
       family: family.length > 1 ? family.map(s => ({ slug: s, label: label(s) })) : [],
     };
   });
+  // People other than you, each removable. You are left to "your part" while it names you.
+  const managed = NAMES_YOU.has(part);
+  const people = list.filter(c => !isGenerative(table, c) && !(managed && sameName(fields(c).name, you)))
+    .map(c => ({ key: rowKey(c), name: fields(c).name.trim(), you: !!you && sameName(fields(c).name, you) }));
   return {
     creditLine: list.length ? renderCreditLine(table, p, o) : null,
     summary: summaryLine(table, p, o),
@@ -389,6 +416,7 @@ export function editorView(table: Table, provenance: Provenance | null | undefin
     reviewedBy: part === 'reviewed' ? '' : str(p.reviewedBy),
     reviewedByMax: REVIEWED_BY_MAX,
     rows,
+    people,
     systems: table.t.systems.filter(s => s.status !== 'retired')
       .map(s => ({ slug: s.slug, label: s.label, family: familyRoot(table, s.slug), models: o.offers?.[s.slug] ?? [] }))
       .sort((a, b) => a.label.localeCompare(b.label)),
