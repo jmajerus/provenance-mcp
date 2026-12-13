@@ -119,6 +119,11 @@ test('the view lists the people other than you, and you while your part does not
   assert.deepEqual(people(stamped), []);
   // A saved mode that names no one, yet credits you: you are a row to remove.
   assert.deepEqual(people({ collaboration: 'ai', contributors: ['Claude', 'Jane Editor'] }), [{ key: 'jane editor', name: 'Jane Editor', you: true }]);
+  // Reviewed it names you as reviewer, not as a contributor: a stale self-credit beside it is a row too.
+  const stale: Provenance = { collaboration: 'ai', contributors: ['Claude', 'Jane Editor'], reviewedBy: 'Jane Editor' };
+  assert.equal(editorView(table, stale, CC).part, 'reviewed');
+  assert.deepEqual(people(stale), [{ key: 'jane editor', name: 'Jane Editor', you: true }]);
+  assert.deepEqual(edit(stale, { remove: ['jane editor'] }), { ...stale, contributors: ['Claude'] });
 });
 
 test('a saved part is yours only when its person is you', () => {

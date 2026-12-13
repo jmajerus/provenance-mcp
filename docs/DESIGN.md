@@ -332,7 +332,8 @@ each labelled by the byline it gives in the table's templates ("Directed it: By
 …, with editorial direction by you"); `reviewedBy` (someone other than you,
 empty when you are the reviewer); `rows`, each with its system, model, picker
 offers (`models`), reasoning, switch and `family`; `people`, the people
-credited other than you (and you, while your part doesn't name you), each with
+credited other than you (and you, while your part isn't one that credits you
+as a contributor: a saved None or Reviewed it that still lists you), each with
 `key`, `name` and `you`; `systems` to add, with their
 offers and family root (`family`); and the reasoning and switch choices.
 

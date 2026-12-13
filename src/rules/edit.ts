@@ -402,7 +402,9 @@ export function editorView(table: Table, provenance: Provenance | null | undefin
       family: family.length > 1 ? family.map(s => ({ slug: s, label: label(s) })) : [],
     };
   });
-  // People other than you, each removable. You are left to "your part" while it names you.
+  // People other than you, each removable. You are left to "your part" while it credits you as a contributor
+  // (Wrote, Directed, Edited it). A saved None or Reviewed it that still lists you is invalid credit, and
+  // your row is the visible way to take you off.
   const managed = NAMES_YOU.has(part);
   const people = list.filter(c => !isGenerative(table, c) && !(managed && sameName(fields(c).name, you)))
     .map(c => ({ key: rowKey(c), name: fields(c).name.trim(), you: !!you && sameName(fields(c).name, you) }));
