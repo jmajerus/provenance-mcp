@@ -10,5 +10,6 @@ export declare function renderUnavailable(message?: string): string;
 export declare function renderEditor(view: unknown, options?: { noNameMessage?: string }): string;
 export declare function collectFields(root: ParentNode): Record<string, unknown>;
 export declare function memoryKey(row: unknown): string;
+export declare function toggleRemoved(row: Element): boolean;
 export declare function useLastPlan(row: Element, remembered: unknown): { label: string; apply: () => void }[] | null;
 export declare class ProvenanceEditor {}

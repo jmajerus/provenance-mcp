@@ -276,7 +276,8 @@ POST /api/edit
               "rows": [{ "key": "claude", "system": "claude-code", "model": "Opus 5.5", "reasoning": "high", "switch": "" }],
               "identify": { "system": "cursor", "model": "Grok 4.6" },
               "add": { "system": "codex", "model": "", "reasoning": "", "switch": "" },
-              "reviewedBy": "Sam Reviewer" },
+              "reviewedBy": "Sam Reviewer",
+              "remove": ["pat other"] },
   "options": { "authorName": "Jane Editor", "modelForm": "label", "mixedDefault": "aiPrimary",
                "suffixes": true, "collapseFamilies": true, "preferred": "directed", "maxLength": 160 } }
 → 200 { "provenance": {...}, "changed": true, "view": {...} }
@@ -288,8 +289,9 @@ POST /api/edit
 reviewer) or `ai` (None). Every part but `ai` names you, so it needs
 `options.authorName`, which the app resolves from its own sign-in and never
 takes from the form. A part that names a person adds you as a human
-contributor. The mode is set as asked or refused; it is never changed to one
-that fits. A saved mode that names a person is your part only when that person
+contributor, and one that doesn't (`reviewed`, `ai`) takes you off, so a
+mistaken self-credit is undone by choosing None. The mode is set as asked or
+refused; it is never changed to one that fits. A saved mode that names a person is your part only when that person
 is you; otherwise the view's `part` is empty, and an edit that leaves it empty
 keeps the saved credit.
 
@@ -302,6 +304,11 @@ line prints it, even when its model only matched the stored text: under
 `modelForm: "label"`, "Claude Code (Claude Opus 5.5)" becomes "Claude Code
 (Opus 5.5)" and "Codex (gpt-6-luna)" becomes "Codex (GPT-6 Luna)". A row not
 named is left exactly as stored.
+
+**Remove** takes contributors off by row key, agents and people alike, before
+any other edit, so a removed row's edits go with it; a key no contributor has
+is ignored. The mode then follows the contributors left, as it does when they
+change any other way. Removing every contributor is refused (`noContributors`).
 
 **Identify** names the unnamed placeholder (`generative assistance`) in place:
 one agent ran, and now it has a name. While the placeholder is the only agent,
@@ -324,11 +331,14 @@ mode, each contributor and its kind, the reviewer); `you`; `part`; `parts`,
 each labelled by the byline it gives in the table's templates ("Directed it: By
 …, with editorial direction by you"); `reviewedBy` (someone other than you,
 empty when you are the reviewer); `rows`, each with its system, model, picker
-offers (`models`), reasoning, switch and `family`; `systems` to add, with their
+offers (`models`), reasoning, switch and `family`; `people`, the people
+credited other than you (and you, while your part isn't one that credits you
+as a contributor: a saved None or Reviewed it that still lists you), each with
+`key`, `name` and `you`; `systems` to add, with their
 offers and family root (`family`); and the reasoning and switch choices.
 
 **Refusals** (`error.code`): `noAuthorName`, `partInvalid`, `humanWithAgent`,
-`aiWithHuman`, `modeNeedsAgent`, `unknownSystem`, `noPlaceholder`,
+`aiWithHuman`, `modeNeedsAgent`, `noContributors`, `unknownSystem`, `noPlaceholder`,
 `duplicateSystem`, `nameCollision`, `notInFamily`, `reasoningInvalid`,
 `switchInvalid`, `reviewedByTooLong`. Adding an agent under a name a person
 already has is `nameCollision`, and an author whose name is also a system's is
@@ -341,7 +351,9 @@ is not a string.
 `GET /elements/provenance-editor.js` serves `<provenance-editor>`, the editor
 any app can show (`src/elements/provenance-editor.js`, served as it is). It
 draws the view and posts what the person changed as one form field: the JSON
-`fields` that `/api/edit` takes.
+`fields` that `/api/edit` takes. Each agent row and each person in `people`
+has a remove button, which marks the row (and undoes that); a marked row's
+key is posted in `remove`.
 
 ```html
 <provenance-editor name="provenanceEdit" endpoint="/admin/provenance/edit"

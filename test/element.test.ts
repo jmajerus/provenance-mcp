@@ -53,6 +53,15 @@ test('unset, someone else\'s part, you as reviewer, and no name', () => {
   assert.match(nameless, /<span class="meta">Set AUTHORING_AUTHOR_NAME\.<\/span>/);
 });
 
+test('every agent row and every person other than you can be removed', () => {
+  const html = renderEditor(view({ collaboration: 'humanPrimary', contributors: ['Claude', 'Jane Editor', 'Pat Other'] }));
+  assert.match(html, /data-key="claude"[^]*?aria-label="Remove Claude">remove<\/button>/);
+  assert.match(html, /data-person data-key="pat other">\s*<span class="host person">Pat Other<\/span><span class="meta">person<\/span>/);
+  assert.match(html, /aria-label="Remove Pat Other"/);
+  assert.doesNotMatch(html, /data-key="jane editor"/, 'you are your part, not a row');
+  assert.doesNotMatch(html.split('data-add>')[1], /data-remove/, 'the add row has nothing to remove');
+});
+
 test('an unnamed agent is named on its own row, and no add row competes with it', () => {
   const html = renderEditor(view({ collaboration: 'ai', contributors: [{ name: 'generative assistance', kind: 'generative' }] }));
   assert.match(html, /data-field="identify"><option value="">generative assistance \(not identified\)<\/option>/);
