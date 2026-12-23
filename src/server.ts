@@ -204,6 +204,49 @@ export function sanitizeFrame(raw: unknown): Frame {
   };
 }
 
+function sendFavicon(req: IncomingMessage, res: ServerResponse) {
+  res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400',
+    'x-content-type-options': 'nosniff' });
+  res.end(req.method === 'HEAD' ? undefined : FAVICON);
+}
+
+function sendCatalog(table: MatchTable, req: IncomingMessage, res: ServerResponse, url: URL, showAdmin: boolean) {
+  const models = url.searchParams.get('models');
+  const html = publicPage(table.current().table, {
+    showAdmin,
+    query: url.searchParams.get('q') ?? '',
+    modelView: models === 'retired' || models === 'all' ? models : 'current',
+  });
+  res.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+    'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
+  });
+  res.end(req.method === 'HEAD' ? undefined : html);
+}
+
+/**
+ * The app for visitors only, on a port of its own, so a firewall can let the public tunnel reach it and nothing else
+ * here. It has no store, never reads an Access token, and has no LAN exception: whoever asks, and whatever headers
+ * they send, they get the catalog and its icon, and a 404 for the rest.
+ */
+export function createPublicApp(options: { matchTablePath: string }) {
+  const table = new MatchTable(options.matchTablePath);
+  return createServer((req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname !== '/' && url.pathname !== '/favicon.svg') return void send(res, 404, { error: 'Not found.' });
+      if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, { allow: 'GET, HEAD' }).end();
+      if (url.pathname === '/favicon.svg') sendFavicon(req, res);
+      else sendCatalog(table, req, res, url, false);
+    } catch (error) {
+      console.error(JSON.stringify({ message: 'public request failed', error: String(error) }));
+      if (!res.headersSent) send(res, 500, { error: 'Internal error.' });
+      else res.end();
+    }
+  });
+}
+
 export function createApp(options: AppOptions) {
   const { store, access, keys } = options;
   const limiter = options.limiter ?? new SightingLimiter();
@@ -798,27 +841,10 @@ export function createApp(options: AppOptions) {
         'x-content-type-options': 'nosniff' });
       return void res.end(req.method === 'HEAD' ? undefined : EDITOR_ELEMENT);
     }
-    if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) {
-      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=86400',
-        'x-content-type-options': 'nosniff' });
-      return void res.end(req.method === 'HEAD' ? undefined : FAVICON);
-    }
+    if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) return sendFavicon(req, res);
     const auth = await authorizeRequest(req, path, access, keys);
     // The catalog at / is the public page on provenance.majerus.us. A visitor there may read it, and nothing else.
-    if (path === '/' && (req.method === 'GET' || req.method === 'HEAD')) {
-      const models = url.searchParams.get('models');
-      const html = publicPage(table.current().table, {
-        showAdmin: auth.via !== 'public',
-        query: url.searchParams.get('q') ?? '',
-        modelView: models === 'retired' || models === 'all' ? models : 'current',
-      });
-      res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-        'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-        'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer',
-      });
-      return void res.end(req.method === 'HEAD' ? undefined : html);
-    }
+    if (path === '/' && (req.method === 'GET' || req.method === 'HEAD')) return sendCatalog(table, req, res, url, auth.via !== 'public');
     if (auth.via === 'public') throw new HttpError(403, 'Sign in through Cloudflare Access.');
     if (path === '/') {
       res.writeHead(405, { allow: 'GET, HEAD' });

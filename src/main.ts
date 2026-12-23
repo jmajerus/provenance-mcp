@@ -2,7 +2,8 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { requestAccessConfig } from './access.js';
-import { createApp } from './server.js';
+import { publicPort } from './public-port.js';
+import { createApp, createPublicApp } from './server.js';
 import { Store, type ModelRetirement } from './store.js';
 import { pgDb } from './db.js';
 import { Follower } from './follow.js';
@@ -12,6 +13,7 @@ import type { ClientFingerprint } from './rules/table.js';
 const env = process.env;
 const port = Number(env.PORT ?? 8010);
 const host = env.HOST ?? '127.0.0.1';
+const visitors = publicPort(env.PROVENANCE_PUBLIC_PORT, port);
 const lanHosts = (env.PROVENANCE_LAN_HOSTS ?? 'provenance-mcp.localdomain').split(',').map(s => s.trim()).filter(Boolean);
 // Local files only: the served-table cache, and the SQLite database used before Postgres (PROVENANCE_DB).
 const stateDir = env.PROVENANCE_STATE_DIR ?? (env.PROVENANCE_DB ? dirname(env.PROVENANCE_DB) : '.');
@@ -63,9 +65,17 @@ async function main() {
 
   const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower, clientsFilePath });
   await follower.start(env.PROVENANCE_FOLLOW !== 'off');
-  server.listen(port, host, () => log('provenance-mcp listening', { host, port }));
+  // Visitors' own port, so a firewall can let the public tunnel reach this and nothing that can edit.
+  const publicServer = visitors === null ? null : createPublicApp({ matchTablePath: runtimeTablePath });
+  // The service keeps running without it: a busy public port shouldn't stop the owner from working.
+  publicServer?.on('error', error => console.error(JSON.stringify({ message: 'the public port is unavailable', error: String(error) })));
+  server.listen(port, host, () => {
+    log('provenance-mcp listening', { host, port });
+    publicServer?.listen(visitors!, host, () => log('public catalog listening', { host, port: visitors }));
+  });
 
-  const shutdown = () => { follower.stop(); server.close(() => { store.close().finally(() => process.exit(0)); }); };
+  const close = (listener: typeof server | null) => new Promise<void>(done => listener?.listening ? listener.close(() => done()) : done());
+  const shutdown = () => { follower.stop(); void Promise.all([close(server), close(publicServer)]).then(() => store.close()).finally(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }

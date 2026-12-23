@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createApp } from '../src/server.js';
+import { publicPort } from '../src/public-port.js';
+import { createApp, createPublicApp } from '../src/server.js';
 import { deploymentRecord } from '../src/deployment.js';
 import { pgliteDb } from '../src/db.js';
 import { SightingLimiter, Store } from '../src/store.js';
@@ -180,6 +181,39 @@ test('a visitor on the public hostname can read the catalog and nothing else', a
   assert.equal((await raw('GET', '/api/match-table', tunnel)).status, 403);
   assert.equal((await raw('POST', '/api/stamp', { ...tunnel, 'content-type': 'application/json' }, '{}')).status, 403);
   assert.equal((await raw('GET', '/api/health', tunnel)).status, 200);
+});
+
+test('the public port defaults to 8001, can be turned off, and never shares the main port', () => {
+  for (const value of [undefined, '', ' ']) assert.equal(publicPort(value, 8000), 8001);
+  assert.equal(publicPort(undefined, 8001), null);
+  for (const value of ['off', 'OFF']) assert.equal(publicPort(value, 8000), null);
+  assert.equal(publicPort('9001', 8000), 9001);
+  for (const value of ['8000', '0', '65536', '80.5', 'on']) assert.throws(() => publicPort(value, 8000), /PROVENANCE_PUBLIC_PORT/);
+});
+
+test('the public port serves the catalog and nothing else, whoever asks', async () => {
+  const visitors = createPublicApp({ matchTablePath: tablePath });
+  await new Promise<void>(resolve => visitors.listen(0, '127.0.0.1', resolve));
+  const at = `http://127.0.0.1:${(visitors.address() as AddressInfo).port}`;
+  try {
+    // A direct request from a private address, which the main port would treat as the LAN; and one with a token.
+    for (const headers of [{}, { 'cf-ray': 'x' }, { 'cf-ray': 'x', 'cf-access-jwt-assertion': 'anything' }] as Record<string, string>[]) {
+      const page = await fetch(`${at}/?q=opus`, { headers });
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert.match(html, /Claude Opus 5/);
+      assert.doesNotMatch(html, /href="\/admin"/);
+      assert.equal((await fetch(`${at}/favicon.svg`, { headers })).status, 200);
+      assert.equal(await (await fetch(`${at}/`, { method: 'HEAD', headers })).text(), '');
+      for (const path of ['/admin', '/mcp', '/health', '/api/health', '/api/overlay', '/api/sightings', '/api/match-table', '/api/stamps', '/elements/provenance-editor.js'])
+        assert.equal((await fetch(`${at}${path}`, { headers })).status, 404, path);
+      for (const path of ['/mcp', '/api/stamp', '/api/overlay', '/api/follow/tick'])
+        assert.equal((await fetch(`${at}${path}`, { method: 'POST', headers })).status, 404, path);
+      assert.equal((await fetch(`${at}/`, { method: 'POST', headers })).status, 405);
+    }
+  } finally {
+    visitors.close();
+  }
 });
 
 test('the service hostname still requires Access, including its root', async () => {
