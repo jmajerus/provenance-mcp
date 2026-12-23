@@ -10,15 +10,12 @@ export const PUBLIC_HOST = 'provenance.majerus.us';
 export interface RequestAccessConfig {
   teamDomain?: string;
   lanHosts: string[];
-  /** Hostnames whose tunnel has no Access application. Defaults to the public catalog host. */
-  publicHosts?: string[];
 }
 export class AccessError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 export function requestAccessConfig(env: NodeJS.ProcessEnv, lanHosts: string[]): RequestAccessConfig {
-  return { teamDomain: env.ACCESS_TEAM_DOMAIN, lanHosts,
-    publicHosts: (env.PROVENANCE_PUBLIC_HOSTS ?? PUBLIC_HOST).split(',').map(s => s.trim().toLowerCase()).filter(Boolean) };
+  return { teamDomain: env.ACCESS_TEAM_DOMAIN, lanHosts };
 }
 function privatePeer(address = '') {
   const a = address.toLowerCase().replace(/^::ffff:/, '');
@@ -34,7 +31,7 @@ const remoteKeys = new Map<string, JWTVerifyGetKey>();
 export const proxiedRequest = (req: IncomingMessage) =>
   ['cf-ray', 'cf-connecting-ip', 'cdn-loop', 'cf-visitor', 'cf-access-jwt-assertion'].some(h => h in req.headers);
 
-/** Private HTTP listener only. Public snapshot listeners must not use this guard. */
+/** Private HTTP listener only: the LAN, or a verified Access token. Visitors have a port of their own (createPublicApp). */
 export async function authorizeRequest(req: IncomingMessage, pathname: string, config: RequestAccessConfig, keys?: JWTVerifyGetKey) {
   let host: string;
   try {
@@ -48,13 +45,7 @@ export async function authorizeRequest(req: IncomingMessage, pathname: string, c
   const proxied = proxiedRequest(req);
   const localHost = host === 'localhost' || privatePeer(host) || config.lanHosts.some(h => h.toLowerCase() === host);
   if (!proxied && localHost && privatePeer(req.socket.remoteAddress)) return { via: 'lan' as const };
-  if (token === undefined) {
-    // The public catalog has its own hostname, which no Access application covers, so a request that arrives
-    // there has no assertion. The service hostname stays behind Access for the whole host, including /mcp.
-    const publicHost = (config.publicHosts ?? [PUBLIC_HOST]).some(h => h.toLowerCase() === host);
-    if (proxied && publicHost) return { via: 'public' as const };
-    throw new AccessError(401, 'Cloudflare Access authentication is required.');
-  }
+  if (token === undefined) throw new AccessError(401, 'Cloudflare Access authentication is required.');
   // A present but empty or repeated assertion is invalid, never a reason to admit a visitor.
   return verifyToken(typeof token === 'string' ? token : '', config, keys);
 }

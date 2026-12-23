@@ -842,10 +842,9 @@ export function createApp(options: AppOptions) {
       return void res.end(req.method === 'HEAD' ? undefined : EDITOR_ELEMENT);
     }
     if (path === '/favicon.svg' && (req.method === 'GET' || req.method === 'HEAD')) return sendFavicon(req, res);
-    const auth = await authorizeRequest(req, path, access, keys);
-    // The catalog at / is the public page on provenance.majerus.us. A visitor there may read it, and nothing else.
-    if (path === '/' && (req.method === 'GET' || req.method === 'HEAD')) return sendCatalog(table, req, res, url, auth.via !== 'public');
-    if (auth.via === 'public') throw new HttpError(403, 'Sign in through Cloudflare Access.');
+    await authorizeRequest(req, path, access, keys);
+    // The catalog at / is also the public page on provenance.majerus.us, which has a port of its own (createPublicApp).
+    if (path === '/' && (req.method === 'GET' || req.method === 'HEAD')) return sendCatalog(table, req, res, url, true);
     if (path === '/') {
       res.writeHead(405, { allow: 'GET, HEAD' });
       return void res.end();

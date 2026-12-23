@@ -152,34 +152,10 @@ function raw(method: string, path: string, headers: Record<string, string>, body
   });
 }
 
-test('a visitor on the public hostname can read the catalog and nothing else', async () => {
+test('the main port gives a visitor on the public hostname no catalog', async () => {
   const tunnel = { host: 'provenance.majerus.us', 'cf-ray': 'x' };
-  const page = await raw('GET', '/', tunnel);
-  assert.equal(page.status, 200);
-  assert.match(String(page.headers['content-type']), /text\/html/);
-  assert.match(String(page.headers['content-security-policy']), /form-action 'self'/);
-  assert.match(page.text, /Claude Opus 5/);
-  assert.match(page.text, /with editorial direction/);
-  assert.match(page.text, /claude\.ai/);
-  assert.match(page.text, /models\.dev snapshot/);
-  assert.match(page.text, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/"/);
-  assert.doesNotMatch(page.text, /href="\/admin"/);
-  assert.doesNotMatch(page.text, /<script/);
-  assert.doesNotMatch(page.text, /method="post"/i);
-  const head = await raw('HEAD', '/', tunnel);
-  assert.equal(head.status, 200);
-  assert.equal(head.text, '');
-  const filtered = await raw('GET', '/?q=opus', tunnel);
-  assert.match(filtered.text, /Claude Opus 5/);
-  assert.match(filtered.text, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/\?q=opus"/);
-  assert.doesNotMatch(filtered.text, /Composer 2\.5/);
-  assert.match((await raw('GET', '/?models=retired', tunnel)).text, /No models in this view/);
-  assert.equal((await raw('POST', '/', tunnel)).status, 403);
-  assert.equal((await raw('GET', '/admin', tunnel)).status, 403);
-  assert.equal((await raw('GET', '/mcp', tunnel)).status, 403);
-  assert.equal((await raw('GET', '/api/sightings', tunnel)).status, 403);
-  assert.equal((await raw('GET', '/api/match-table', tunnel)).status, 403);
-  assert.equal((await raw('POST', '/api/stamp', { ...tunnel, 'content-type': 'application/json' }, '{}')).status, 403);
+  for (const path of ['/', '/?q=opus', '/admin', '/mcp', '/api/sightings', '/api/match-table']) assert.equal((await raw('GET', path, tunnel)).status, 401, path);
+  assert.equal((await raw('POST', '/api/stamp', { ...tunnel, 'content-type': 'application/json' }, '{}')).status, 401);
   assert.equal((await raw('GET', '/api/health', tunnel)).status, 200);
 });
 
@@ -196,6 +172,16 @@ test('the public port serves the catalog and nothing else, whoever asks', async 
   await new Promise<void>(resolve => visitors.listen(0, '127.0.0.1', resolve));
   const at = `http://127.0.0.1:${(visitors.address() as AddressInfo).port}`;
   try {
+    const home = await fetch(`${at}/`);
+    const text = await home.text();
+    assert.match(String(home.headers.get('content-type')), /text\/html/);
+    assert.match(String(home.headers.get('content-security-policy')), /form-action 'self'/);
+    for (const shown of [/Claude Opus 5/, /with editorial direction/, /claude\.ai/, /models\.dev snapshot/, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/"/]) assert.match(text, shown);
+    for (const hidden of [/href="\/admin"/, /<script/, /method="post"/i]) assert.doesNotMatch(text, hidden);
+    const filtered = await (await fetch(`${at}/?q=opus`)).text();
+    assert.match(filtered, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/\?q=opus"/);
+    assert.doesNotMatch(filtered, /Composer 2\.5/);
+    assert.match(await (await fetch(`${at}/?models=retired`)).text(), /No models in this view/);
     // A direct request from a private address, which the main port would treat as the LAN; and one with a token.
     for (const headers of [{}, { 'cf-ray': 'x' }, { 'cf-ray': 'x', 'cf-access-jwt-assertion': 'anything' }] as Record<string, string>[]) {
       const page = await fetch(`${at}/?q=opus`, { headers });

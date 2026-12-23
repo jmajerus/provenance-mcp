@@ -198,6 +198,8 @@ and cannot update it.
 Route the public hostname to port 8001 (`http://provenance-mcp.localdomain:8001`),
 visitors' own port, as in the sibling services. It serves the catalog and its
 icon and answers 404 to everything else, whatever headers a request carries.
+On port 8000 the catalog needs Access, like everything else but health, the
+icon, and the editor element.
 Let the public tunnel's connector reach port 8001 and block it from port 8000,
 which trusts direct LAN requests.
 
@@ -224,7 +226,6 @@ Environment variables:
 - `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;
 - `PROVENANCE_PUBLIC_PORT`, the port that serves only the public catalog, default `8001`; `off` closes it;
-- `PROVENANCE_PUBLIC_HOSTS`, the hostnames that serve the catalog without Access, default `provenance.majerus.us`;
 - `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
 
