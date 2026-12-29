@@ -154,12 +154,20 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   }
 
   // A company is new when it has its own models.dev list or is a known vendor, so one-off fine-tuners stay out.
+  // Its rows may name no lab at all. Most rows of a reseller's list do name one, which keeps new resellers out.
   const labs = (rows: readonly TableModel[]) => new Set(rows.flatMap(m => labOf(m.canonical) ?? []));
   const known = labs(previous);
   const vendors = new Set(systems.flatMap(s => s.provider ?? []));
   const flagged = new Set(state.status.newLabs.map(l => l.id));
-  const newLabs = [...labs(models)].filter(lab => !known.has(lab) && !makers.has(lab) && !flagged.has(lab)
-    && (providers.has(lab) || vendors.has(lab))).sort(byCode).map(id => ({ id, at }));
+  const knownProviders = new Set(previous.map(m => m.provider));
+  const unattributed = [...providers].filter(provider => {
+    if (knownProviders.has(provider)) return false;
+    const rows = models.filter(m => m.provider === provider);
+    return rows.filter(m => !m.canonical).length > rows.length / 2;
+  });
+  const named = [...labs(models)].filter(lab => providers.has(lab) || vendors.has(lab));
+  const newLabs = [...new Set([...named, ...unattributed])].filter(lab => !known.has(lab) && !makers.has(lab) && !flagged.has(lab))
+    .sort(byCode).map(id => ({ id, at }));
   return {
     snapshot: { fetchedAt: at, census: censusKey(base), models },
     additions, upgrades,
@@ -216,6 +224,19 @@ export function attention(state: ModelSyncState, models: readonly TableModel[], 
   return items.filter(item => !hidden.has(item.key));
 }
 
+/** The body as text. Stops reading past `limit` bytes: content-length can be missing, or count compressed bytes. */
+export async function readLimited(res: Response, limit: number): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop early cancels the download.
+  for await (const chunk of res.body ?? []) {
+    size += chunk.byteLength;
+    if (size > limit) throw new Error('The models.dev catalog is too large.');
+    chunks.push(chunk);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 export class ModelSync {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<ModelSyncStatus> | null = null;
@@ -236,8 +257,7 @@ export class ModelSync {
     const res = await (this.opts.fetchImpl ?? fetch)(this.opts.url ?? MODELS_URL, { signal: AbortSignal.timeout(60_000) });
     if (!res.ok) throw new Error(`models.dev answered ${res.status}.`);
     if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) throw new Error('The models.dev catalog is too large.');
-    const body = await res.text();
-    if (body.length > MAX_BYTES) throw new Error('The models.dev catalog is too large.');
+    const body = await readLimited(res, MAX_BYTES);
     try { return JSON.parse(body); } catch { throw new Error('models.dev did not return JSON.'); }
   }
 

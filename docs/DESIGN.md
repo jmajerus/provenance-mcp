@@ -977,7 +977,9 @@ table uses them unless the committed table is newer.
 - **For a person** (`attention`, on the admin page's Status tab): delisted
   models, name clashes, new companies, and models that models.dev lists for a
   product whose offers are curated. Only a company with its own models.dev list,
-  or one that is already a vendor in `generative-systems`, is flagged.
+  or one that is already a vendor in `generative-systems`, is flagged. When its
+  rows name no lab, a newly listed provider counts as a company if most of its
+  rows are like that. A reseller's rows mostly name the labs they came from.
 
 ## Out of scope here
 

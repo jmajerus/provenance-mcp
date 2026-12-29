@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Follower } from '../src/follow.js';
-import { ModelSync, readCatalog } from '../src/models.js';
+import { ModelSync, readCatalog, readLimited } from '../src/models.js';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
 import { Store } from '../src/store.js';
@@ -179,6 +179,31 @@ test('a company with its own list is flagged once, and a sync is due daily or af
   const snapshot = (await store.getValue<Row>('models.snapshot'))!;
   await store.setValue('models.snapshot', { ...snapshot, census: 'anthropic' });
   assert.equal(await sync.due(), true);
+});
+
+test('a new company is flagged when its rows name no lab, and a new reseller is not', async () => {
+  const { sync } = await setup();
+  const catalog = upstream();
+  serve(catalog);
+  await sync.sync();
+  const copy = (id: string) => chat(id, { canonical_model_id: `openai/${id}` });
+  catalog.newlab = { models: { one: chat('One'), two: chat('Two'), 'gpt-6-sol': copy('gpt-6-sol') } };
+  catalog.reseller = { models: { auto: chat('Auto'), 'gpt-6-sol': copy('gpt-6-sol'), 'gpt-6-luna': copy('gpt-6-luna') } };
+  serve(catalog);
+  assert.deepEqual((await sync.sync()).newLabs.map(l => l.id), ['newlab']);
+  assert.deepEqual((await sync.sync()).newLabs.map(l => l.id), ['newlab'], 'flagged once');
+});
+
+test('a download without a length stops at the size limit', async () => {
+  let sent = 0; let cancelled = false;
+  const endless = () => new Response(new ReadableStream<Uint8Array>({
+    pull(c) { sent += 1000; c.enqueue(new Uint8Array(1000)); }, cancel() { cancelled = true; },
+  }));
+  await assert.rejects(readLimited(endless(), 5000), /too large/);
+  assert.ok(cancelled && sent <= 8000, `stopped after ${sent} bytes`);
+  const split = new TextEncoder().encode('é');
+  const parts = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(split.slice(0, 1)); c.enqueue(split.slice(1)); c.close(); } });
+  assert.equal(await readLimited(new Response(parts), 2), 'é', 'a body of exactly the limit is read whole');
 });
 
 test('the admin API syncs, lists notices and dismisses them', async () => {
