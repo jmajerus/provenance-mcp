@@ -4,7 +4,7 @@ Shared AI provenance for the authoring apps (Concept Clusters, iasp-build,
 iasp-mcp). It holds:
 
 - the shared design, in [docs/DESIGN.md](docs/DESIGN.md);
-- a draft design for [approvals](docs/approvals.md), not built yet;
+- a design for optional [approvals](docs/approvals.md), not built and not scheduled;
 - the conformance fixtures, in [conformance/](conformance/);
 - the match table, in [tables/match-table.json](tables/match-table.json);
 - a small LAN service.
