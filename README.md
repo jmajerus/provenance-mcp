@@ -4,6 +4,7 @@ Shared AI provenance for the authoring apps (Concept Clusters, iasp-build,
 iasp-mcp). It holds:
 
 - the shared design, in [docs/DESIGN.md](docs/DESIGN.md);
+- a design for optional [approvals](docs/approvals.md), not built and not scheduled;
 - the conformance fixtures, in [conformance/](conformance/);
 - the match table, in [tables/match-table.json](tables/match-table.json);
 - a small LAN service.
@@ -203,8 +204,10 @@ icon, and the editor element.
 Let the public tunnel's connector reach port 8001 and block it from port 8000,
 which trusts direct LAN requests.
 
-Only what a client says about itself is stored: name, title, version, user
-agent, and request metadata keys. Nothing about the user or session is stored.
+Sightings, check-ins and probes store only what a client says about itself:
+name, title, version, user agent, and request metadata keys, and nothing about
+the user or session. The rule is only for these logs of agent connections. People
+who contribute to or review a work are named on purpose.
 
 ```sh
 npm install
