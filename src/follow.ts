@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Table, type ClientFingerprint, type MatchTable, type ModelAlias, type TableModel } from './rules/table.js';
+import type { ClientFingerprint, MatchTable, ModelAlias, TableModel } from './rules/table.js';
 import { modelKey, type Store } from './store.js';
 import { servedSystems } from './offers.js';
 import { currentModels } from './models.js';
@@ -130,11 +130,6 @@ export class Follower {
       ? { ...base, ...systemsFromSnapshot(live.terms, live.sets),
           sources: { ...base.sources, generativeSystems: { version: live.version, log: live.log, followed: true } } }
       : base;
-  }
-
-  /** The table as it would be served now. */
-  async table(): Promise<Table> {
-    return new Table(await this.buildTable(await this.opts.store.getValue<Snapshot>('follow.snapshot')));
   }
 
   private async buildTable(snapshot: Snapshot | null) {

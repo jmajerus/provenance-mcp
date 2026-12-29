@@ -1477,12 +1477,6 @@ function renderModelSync(s) {
 function renderAttention(items) {
   const rows = items.map(item => el('tr', {}, el('td', { text: item.label }), el('td', { class: 'mono', text: item.model || '' }),
     el('td', { text: item.detail }), el('td', {}, el('div', { class: 'bar' },
-      ...(item.kind === 'used' ? [el('button', { class: 'act primary', text: 'Add model', 'aria-label': 'Add ' + item.label, onclick: async () => {
-        if (!await openTab('models')) return;
-        showModelEditor(null, $('#overlay-add'));
-        form.label.value = item.label;
-        form.systems.value = item.system || '';
-      } })] : []),
       ...(item.kind === 'delisted' ? [el('button', { class: 'act', text: 'Find in Models', 'aria-label': 'Find ' + item.label + ' in Models', onclick: async () => {
         $('#overlay-search').value = item.label;
         if (await openTab('models')) $('[data-view=by-model]').click();

@@ -960,16 +960,6 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 retried within the hour. The rows are stored in the database, and the runtime
 table uses them unless the committed table is newer.
 
-- **In use comes first:** `/api/stamp` and `/api/edit` record the models that a
-  document credits (`model_uses`), after replying. One the catalog lacks is added
-  when it resolves to a models.dev row, and offered in the system it was credited
-  in unless that system's list is curated. A name that repeats its system, such as
-  "Cursor Grok 4.7" in Cursor, is also tried without it. A model that doesn't
-  resolve starts a download, at most hourly, and until it resolves it heads the
-  list for a person: a client's or an agent's claim alone never reaches the public
-  page. `/api/edit` records the stored document, not the edit, which may be half
-  typed, and skips `normalize` calls, which check rendering. `/api/credit` still
-  records nothing.
 - **Added automatically:** a model that a census company lists itself, isn't
   deprecated, writes text and can use tools. That leaves out embeddings, image
   and speech models. Names that move between models ("latest") are left out too.
@@ -984,8 +974,7 @@ table uses them unless the committed table is newer.
 - **Refused:** a download that fails, isn't a catalog, or lists fewer than half
   as many models as before, in total or for one census company. The last good
   copy stays. An operator can accept it anyway.
-- **For a person** (`attention`, on the admin page's Status tab): credited models
-  that couldn't be matched, delisted
+- **For a person** (`attention`, on the admin page's Status tab): delisted
   models, name clashes, new companies, and models that models.dev lists for a
   product whose offers are curated. Only a company with its own models.dev list,
   or one that is already a vendor in `generative-systems`, is flagged. When its
@@ -1029,7 +1018,6 @@ table uses them unless the committed table is newer.
 | 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 | 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
-| 2026-12-29 | A model that a document credits must be in the catalog. Stamps and edits report the models in use, ahead of the daily sync. Completeness for models nobody here uses is secondary. (John) |
 
 ## Open questions
 
