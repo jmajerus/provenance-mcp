@@ -10,7 +10,7 @@ Some work needs evidence that a named person approved an exact text. Most work d
 |---|---|---|
 | **Everyday** (default) | iasp-mcp warns about first-person sentences when an essay is checked or saved. Publishing is the approval. Nothing is recorded | Essays and most other writing |
 | **Recorded** | A named, signed-in person approves an exact text, and the history is kept. Nothing is blocked | Work that may be questioned later |
-| **Required** | The same, and a final version can't be produced without the approval | Regulated work |
+| **Required** | The same, and a final version can't be produced without the approvals the publisher requires | Regulated work |
 
 **Everyday is what runs today.** This document changes nothing about it.
 
@@ -76,10 +76,11 @@ If the step that applies names several people, any of *those* people can answer,
 
 ## What "Required" adds
 
-- **Blocking.** Under the other settings nothing is ever blocked. Here, producing a final version without the approval is refused. A draft can always be made, and says that it is one.
+- **A rule for what is enough.** The publisher's setting lists the approvals a final version needs. Each has a meaning, who may give it, and how many people must: for example, one `reviewed` from either of two editors, and one `responsible` from the author. The setting also says whether one person may give more than one of them.
+- **Blocking.** Under the other settings nothing is ever blocked. Here, a final version is refused until every approval on that list has been given for this exact version and none has been withdrawn. The refusal says which are missing. A draft can always be made, and says that it is one.
 - **The publishing step has to take part.** iasp-mcp saves drafts to Ghost, and a person publishes them there, so iasp-mcp alone can't stop an unapproved essay from going out. It can refuse a final HTML, PDF or EPUB. A regulated publisher would need a publishing system that asks this service first.
 - **It fails closed.** If this service can't be reached, a final version is refused. Everywhere else in this service, a failure only warns.
-- **The approval is printed** in the finished document: name, time and meaning.
+- **The approvals are printed** in the finished document: name, time and meaning for each.
 - **It stays with its document.** It never carries over to another one, even for the same words.
 
 ## Regulated fields
@@ -119,7 +120,8 @@ An answer belongs to one person and one **passage**: the sentence, the sentence 
 
 - **Ignored when comparing:** spacing, the style of quotation marks, footnote references, citations, and the brackets of span markup. Everything else counts, including emphasis.
 - **The first sentence of an essay** has none before it, so the one after it is used. Otherwise a bare "I disagree." approved in one essay would be approved in every other. If there is neither, the answer holds only for that draft.
-- **An answer follows the passage, not the essay.** `validate_markdown` gets only text and can't say which essay it is. So a passage carried whole into a shorter version stays approved. Under **Required** it doesn't: an answer there holds for one document only.
+- **Under Recorded, an answer follows the passage into any essay.** `validate_markdown` gets only text and can't say which essay it is. So a passage carried whole into a shorter version stays approved.
+- **Under Required, an answer holds for one document only.** It is looked up by the draft's id as well as the passage.
 - **One answer doesn't undo another.** Rewording or cutting a sentence changes what comes before the next one. If the next one is already answered, the page shows it beside the change, and its answer also covers the passage as the person left it: after exactly their new wording, or after the sentence that came before the cut one. If the agent writes anything else there, it is asked about again.
 
 ### The page
@@ -144,7 +146,7 @@ POST /api/approvals/check
 
 - `state` is `mine`, `notMe`, `reword` (with `wording`), `cut`, `waiting`, or `noPerson` when nobody can be asked.
 - `after` is sent only when there is no sentence before.
-- **Only a call with `draft` adds to the list.** `publish_to_ghost` sends it after the save, once the post has an id. `validate_markdown` leaves it out, so half-finished text never reaches the person.
+- **Only a call with `draft` adds to the list.** `publish_to_ghost` sends it after the save, once the post has an id. `validate_markdown` leaves it out, so half-finished text never reaches the person. Under **Required**, a call without `draft` can't look an answer up, so it reports those sentences as `waiting`.
 - **The call needs no sign-in on the local network,** like this service's other calls between servers. It can put a sentence on the list, but it can never answer one. The page shows a draft's title as plain text, and links only to `https` addresses.
 - **iasp-mcp finds the sentences and sets the markup aside.** This service compares the text. Each rule lives in one place, with shared test cases in `conformance/`.
 - **If this service doesn't answer** under **Recorded**, iasp-mcp gives today's warning and says that approvals couldn't be checked.
@@ -159,7 +161,7 @@ An agent would see, for example:
 
 | Table | Holds |
 |---|---|
-| `passages` | The passage, a hash to find it by, and who is asked |
+| `passages` | The passage, a hash to find it by, and who is asked. Under **Required**, the draft's id is part of the hash |
 | `passage_drafts` | Which drafts contain it now: the draft's id, title and link, and the line |
 | `passage_answers` | Each answer, any new wording, the person's name, the sign-in they used (its email and Access id), what they meant by it and when. Rows are only ever added, and each person's latest one counts |
 
@@ -174,4 +176,4 @@ Start from a real case, not from this document:
 
 The tests that matter most are the refusals: no sign-in, an agent's token, another person's sign-in, and a request from another page or with no `Origin`.
 
-Three choices in the sentence unit were recommended and never decided: the answer **Not me**, counting a person's own rewording as approved, and letting an answer follow a passage into another essay under **Recorded**.
+Three choices in the sentence unit are settled here on paper only, and are worth another look after real use: the answer **Not me**, counting a person's own rewording as approved, and letting an answer follow a passage into another essay under **Recorded**.
