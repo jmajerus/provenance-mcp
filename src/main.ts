@@ -7,6 +7,7 @@ import { createApp, createPublicApp } from './server.js';
 import { Store, type ModelRetirement } from './store.js';
 import { pgDb } from './db.js';
 import { Follower } from './follow.js';
+import { ModelSync } from './models.js';
 import { importSqlite } from './import-sqlite.js';
 import type { ClientFingerprint } from './rules/table.js';
 
@@ -63,8 +64,10 @@ async function main() {
   const follower = new Follower({ store, baseUrl: terminologyUrl, baseTablePath, runtimeTablePath });
   await follower.rebuildTable();
 
-  const server = createApp({ store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower, clientsFilePath });
+  const modelSync = new ModelSync({ store, follower });
+  const server = createApp({ modelSync, store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower, clientsFilePath });
   await follower.start(env.PROVENANCE_FOLLOW !== 'off');
+  if (env.PROVENANCE_MODELS_SYNC !== 'off') modelSync.start();
   // Visitors' own port, so a firewall can let the public tunnel reach this and nothing that can edit.
   const publicServer = visitors === null ? null : createPublicApp({ matchTablePath: runtimeTablePath });
   // The service keeps running without it: a busy public port shouldn't stop the owner from working.
@@ -75,7 +78,7 @@ async function main() {
   });
 
   const close = (listener: typeof server | null) => new Promise<void>(done => listener?.listening ? listener.close(() => done()) : done());
-  const shutdown = () => { follower.stop(); void Promise.all([close(server), close(publicServer)]).then(() => store.close()).finally(() => process.exit(0)); };
+  const shutdown = () => { follower.stop(); modelSync.stop(); void Promise.all([close(server), close(publicServer)]).then(() => store.close()).finally(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 }

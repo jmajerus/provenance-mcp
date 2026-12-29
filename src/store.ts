@@ -1,6 +1,7 @@
 import type { Db } from './db.js';
 import type { ClientFingerprint, Retirement, TableModel } from './rules/table.js';
 import { isOffered } from './offers.js';
+import { NO_SYNC, type ModelSnapshot, type ModelSyncPlan, type ModelSyncState, type ModelSyncStatus } from './models.js';
 
 /**
  * Sightings and probes. They store only what a client says about itself (name, title, version, user agent,
@@ -557,6 +558,7 @@ export class Store {
         list.add(rid!);
         await tx.query('UPDATE curated_systems SET entries = $1, updated_at = $2 WHERE system = $3', [JSON.stringify([...list]), new Date(), system]);
       }
+      if (previous?.model && modelKey(previous) !== modelKey(updated)) await declineModel(tx, previous.model);
       await bumpRevision(tx);
       return rid!;
     });
@@ -636,9 +638,54 @@ export class Store {
         for (const l of lists.filter(x => x.entries.includes(id))) {
           await tx.query('UPDATE curated_systems SET entries = $1 WHERE system = $2', [JSON.stringify(l.entries.filter(x => x !== id)), l.system]);
         }
+        if (entry.model) await declineModel(tx, entry.model);
         await bumpRevision(tx);
       }
       return r.rowCount > 0;
+    });
+  }
+
+  async modelSyncState(): Promise<ModelSyncState> {
+    return { entries: await this.listOverlay(), curated: await this.listCurated(), retirements: await this.listRetirements(),
+      declined: (await this.getValue<string[]>('models.declined')) ?? [], previous: await this.getValue<ModelSnapshot>('models.snapshot'),
+      status: (await this.getValue<ModelSyncStatus>('models.status')) ?? NO_SYNC };
+  }
+
+  /** Plan and apply one models.dev sync while overlay edits wait. If the plan throws, nothing changes. */
+  async applyModelSync(plan: (state: ModelSyncState) => ModelSyncPlan): Promise<ModelSyncPlan> {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const result = plan(await new Store(tx).modelSyncState());
+      const at = new Date();
+      let position = (await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1;
+      for (const e of result.additions) {
+        position += 1;
+        await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
+          VALUES ($1, $2, $3, false, $4, $5, $6, $7)`,
+          [e.label, sightingKey(e.label), e.model, JSON.stringify(e.systems), e.note, position, at]);
+      }
+      for (const { id, model } of result.upgrades) {
+        await tx.query('UPDATE overlay SET model = $1, local = false, updated_at = $2 WHERE id = $3', [model, at, id]);
+      }
+      await setValueIn(tx, 'models.snapshot', result.snapshot);
+      await setValueIn(tx, 'models.status', result.status);
+      if (result.additions.length || result.upgrades.length) await bumpRevision(tx);
+      return result;
+    });
+  }
+
+  async failModelSync(at: string, error: string) {
+    const status = (await this.getValue<ModelSyncStatus>('models.status')) ?? NO_SYNC;
+    await this.setValue('models.status', { ...status, lastAttempt: at, lastError: error });
+  }
+
+  async dismissedModelNotices() { return (await this.getValue<string[]>('models.dismissed')) ?? []; }
+
+  async dismissModelNotice(key: string) {
+    await this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const keys = await new Store(tx).dismissedModelNotices();
+      if (!keys.includes(key)) await setValueIn(tx, 'models.dismissed', [...keys, key]);
     });
   }
 
@@ -657,7 +704,7 @@ export class Store {
         await lockRevision(tx, 'clients.revision');
         clients = { entries: await store.listClientRules(), revision: await store.clientRulesRevision() };
       }
-      return { overlay, clients };
+      return { overlay, clients, models: await store.getValue<ModelSnapshot>('models.snapshot') };
     });
   }
 
@@ -679,6 +726,12 @@ export class Store {
 
 async function setValueIn(db: Db, key: string, value: unknown) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
+}
+
+/** Remember a model someone took out of the catalog, so a models.dev sync doesn't put it back. */
+async function declineModel(db: Db, model: string) {
+  const rows = (await db.query<{ value: string[] }>("SELECT value FROM kv WHERE key = 'models.declined'")).rows;
+  await setValueIn(db, 'models.declined', [...new Set([...(rows[0]?.value ?? []), model.toLowerCase()])]);
 }
 
 async function recordOfferRemoval(db: Db, system: string, entry: OverlayEntry, effectiveOn: string | null, at: Date) {

@@ -12,6 +12,8 @@ export interface TableModel {
   id: string; provider: string; name: string; family?: string | null; released?: string | null; status?: string | null;
   /** models.dev lab id when this row is a provider's copy, e.g. microsoft/mai-code-2 on a github-copilot row. */
   canonical?: string;
+  /** The day a sync first found this row gone from models.dev. It is kept so older credits still resolve. */
+  delisted?: string;
   retirement?: Retirement;
 }
 export interface ModelAlias { label: string; model: string | null; local?: boolean; localModel?: string | null; retirement?: Retirement }

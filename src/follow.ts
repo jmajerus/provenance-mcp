@@ -3,12 +3,13 @@ import { fileURLToPath } from 'node:url';
 import type { ClientFingerprint, MatchTable, ModelAlias, TableModel } from './rules/table.js';
 import { modelKey, type Store } from './store.js';
 import { servedSystems } from './offers.js';
+import { currentModels } from './models.js';
 
 /**
  * Follows generative-systems on terminology-mcp as subscriber `provenance-mcp` (terminology-mcp
  * docs/following-changes.md, "A subscriber's loop"), and keeps a runtime match table: the committed base
- * (models, the originator census and crosswalk for that snapshot, credit) with systems and providers from the
- * live scheme, and the database's overlay and client rules.
+ * (the originator census and crosswalk, credit, fallback models) with systems and providers from the live
+ * scheme, and the database's synced models.dev rows (src/models.ts), overlay and client rules.
  */
 export const DEFAULT_CLIENTS_FILE = fileURLToPath(new URL('../data/clients.json', import.meta.url));
 
@@ -121,13 +122,22 @@ export class Follower {
     });
   }
 
-  private async buildTable(snapshot: Snapshot | null) {
+  /** The committed table with systems and providers from the live scheme, before anything from the database's catalog. */
+  async base(snapshot?: Snapshot | null): Promise<MatchTable> {
+    const live = snapshot === undefined ? await this.opts.store.getValue<Snapshot>('follow.snapshot') : snapshot;
     const base = JSON.parse(readFileSync(this.opts.baseTablePath, 'utf8')) as MatchTable;
-    let table: MatchTable = snapshot
-      ? { ...base, ...systemsFromSnapshot(snapshot.terms, snapshot.sets),
-          sources: { ...base.sources, generativeSystems: { version: snapshot.version, log: snapshot.log, followed: true } } }
+    return live
+      ? { ...base, ...systemsFromSnapshot(live.terms, live.sets),
+          sources: { ...base.sources, generativeSystems: { version: live.version, log: live.log, followed: true } } }
       : base;
-    const { overlay, clients } = await this.opts.store.tableSettings();
+  }
+
+  private async buildTable(snapshot: Snapshot | null) {
+    const { overlay, clients, models: synced } = await this.opts.store.tableSettings();
+    let table = await this.base(snapshot);
+    const modelsDev = currentModels(table, synced);
+    const base: MatchTable = { ...table, models: modelsDev.models, sources: { ...table.sources, modelsDev: modelsDev.source } };
+    table = base;
     const slugs = table.systems.map(x => x.slug);
     const catalog = overlay?.entries ?? base.modelAliases ?? base.overlay;
     const alias = (entry: ModelAlias): ModelAlias => {

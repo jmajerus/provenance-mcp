@@ -52,7 +52,7 @@ function sourceLines(sources: Record<string, unknown>): [string, string][] {
   const census = obj(sources.makerCensus);
   const overlay = obj(sources.overlay);
   const lines: [string, string][] = [];
-  if (typeof models.snapshot === 'string') lines.push(['models.dev snapshot', models.snapshot]);
+  if (typeof models.snapshot === 'string') lines.push([models.followed ? 'models.dev, last synced' : 'models.dev snapshot', models.snapshot]);
   if (typeof census.asOf === 'string') lines.push(['Originator census', census.asOf]);
   if (typeof systems.version === 'number') lines.push(['generative-systems', `version ${systems.version}`]);
   if (typeof overlay.revision === 'number') lines.push(['Model overlay', `revision ${overlay.revision}`]);
@@ -125,6 +125,7 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
       || offered.some(name => N(name).includes(needle));
   });
   const systemLabel = (slug: string) => table.systemsBySlug.get(slug)?.label ?? slug;
+  const deprecated = (alias: ModelAlias) => !!alias.model && table.modelsById.get(alias.model.toLowerCase())?.status === 'deprecated';
   const modelRows = shown.map(alias => {
     const offered = offers.get(N(alias.label)) ?? [];
     const maker = makerOfAlias(table, alias);
@@ -134,7 +135,7 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
       <td><strong>${esc(alias.label)}</strong>${alias.local ? ' <span class="badge">Local</span>' : ''}</td>
       <td><code>${esc(id ?? '—')}</code>${maker ? `<div class="s">${esc(maker)}</div>` : ''}</td>
       <td>${offered.length ? esc(offered.join(', ')) : '<span class="s">Credit alias only</span>'}</td>
-      <td>${alias.retirement ? `<span class="badge warning">Retired${when ? ` ${esc(when)}` : ''}</span>` : '<span class="badge up">Current</span>'}</td>
+      <td>${alias.retirement ? `<span class="badge warning">Retired${when ? ` ${esc(when)}` : ''}</span>` : deprecated(alias) ? '<span class="badge warning">Deprecated</span>' : '<span class="badge up">Current</span>'}</td>
     </tr>`;
   }).join('');
   const systemRows = table.t.systems.map(system => {
