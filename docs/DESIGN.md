@@ -643,9 +643,11 @@ full frame-based identification.
 The portal's own identity (`mcp-client` with user agent
 `Cloudflare-MCP-Portal`) is recognised as the portal, never as a client
 sighting.
-- **Stored data:** only what a client says about itself: name, title, version,
+- **Stored data for a sighting or probe:** only what a client says about itself: name, title, version,
   user agent, and the keys (never the values) of request metadata. Never a
-  user, Access subject, session id, IP address, or request content.
+  user, Access subject, session id, IP address, or request content. Identifying
+  a client doesn't need them. The rule is only for these logs of agent
+  connections; contributors and reviewers are named on purpose.
 - **Queue entry:** normalised name, raw names, titles, versions and user agents
   seen, sources, first and last seen, count. Repeat sightings merge by
   normalised name. Intake is rate-limited per name, and on new names overall.

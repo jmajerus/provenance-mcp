@@ -3,9 +3,10 @@ import type { ClientFingerprint, Retirement, TableModel } from './rules/table.js
 import { isOffered } from './offers.js';
 
 /**
- * Sightings and probes. Privacy rule (handoff from terminology-mcp): store only what a client says about
- * itself (name, title, version, user agent, protocol metadata keys). Never a user, Access subject,
- * session id, IP address or request content.
+ * Sightings and probes. They store only what a client says about itself (name, title, version, user agent,
+ * protocol metadata keys), never a user, Access subject, session id, IP address or request content: identifying
+ * a client doesn't need them (handoff from terminology-mcp). The rule is for these logs, not for provenance,
+ * which names people on purpose.
  */
 
 /** `request`: the clientInfo a 2026-07-28 client sends in every request's _meta envelope. */
@@ -193,7 +194,7 @@ const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v === null ||
 
 /**
  * The service's storage on Postgres: sightings, stamps, probes, the model overlay, client rules, and small state (kv).
- * Privacy rule: store only what a client says about itself, never a user, Access subject, session or IP.
+ * Logs of agent connections keep only what the client says about itself (see the top of this file).
  */
 export class Store {
   private constructor(readonly db: Db) {}
