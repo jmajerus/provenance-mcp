@@ -83,6 +83,18 @@ function makerOfAlias(table: Table, alias: ModelAlias): string | null {
   return table.makers.get(row.provider) ?? row.provider;
 }
 
+/** Makers in census order with each one's newest release first. Models without a known maker or date come last. */
+function newestFirst(table: Table, aliases: readonly ModelAlias[]): ModelAlias[] {
+  const makers = [...table.makers.keys()];
+  const keyed = aliases.map(alias => {
+    const row = alias.model ? table.modelsById.get(alias.model.toLowerCase()) : undefined;
+    const maker = row ? makers.indexOf(row.provider) : -1;
+    return { alias, maker: maker < 0 ? makers.length : maker, released: row?.released ?? '' };
+  });
+  return keyed.sort((a, b) => a.maker - b.maker || (a.released === b.released ? 0 : a.released < b.released ? 1 : -1))
+    .map(k => k.alias);
+}
+
 function catalogPath(view: PublicPageOptions['modelView'], query: string): string {
   const params = new URLSearchParams();
   if (view && view !== 'current') params.set('models', view);
@@ -100,7 +112,7 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
   const view = options.modelView === 'retired' || options.modelView === 'all' ? options.modelView : 'current';
   const needle = N(query);
   const offers = offersByLabel(table);
-  const aliases = table.t.modelAliases ?? table.t.overlay;
+  const aliases = newestFirst(table, table.t.modelAliases ?? table.t.overlay);
   const currentCount = aliases.filter(a => !a.retirement).length;
   const retiredCount = aliases.length - currentCount;
   const shown = aliases.filter(alias => {

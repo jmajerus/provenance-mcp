@@ -167,7 +167,7 @@ for the models.dev snapshot the table was built from:
   when the rows under its id are not that company's models, as with a
   reseller catalog: those qualified ids resolve with `maker: null`.
   A maker may also be a generative-systems provider that has no models.dev
-  catalog of its own. Microsoft is that case in the 2026-11-27 snapshot.
+  catalog of its own. Microsoft is that case in the 2026-12-29 snapshot.
   MAI is Microsoft AI. The rows are `github-copilot/mai-code-*`, and
   `canonical` is `microsoft/mai-*`. There is no first-party row, so those
   copies keep Microsoft as their maker. A reseller copy of a company that

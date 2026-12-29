@@ -124,7 +124,7 @@ test('match table and health are served', async () => {
   assert.equal(health.version, '0.1.0');
   assert.equal(health.deployed, null);
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), health);
-  assert.equal(health.matchTable.modelsDev.snapshot, '2026-11-27');
+  assert.equal(health.matchTable.modelsDev.snapshot, '2026-12-29');
   const table = await (await fetch(`${base}/api/match-table`)).json() as { schema: number };
   assert.equal(table.schema, 1);
   const dir = mkdtempSync(join(tmpdir(), 'provenance-deployed-'));
@@ -181,7 +181,14 @@ test('the public port serves the catalog and nothing else, whoever asks', async 
     const filtered = await (await fetch(`${at}/?q=opus`)).text();
     assert.match(filtered, /rel="canonical" href="https:\/\/provenance\.majerus\.us\/\?q=opus"/);
     assert.doesNotMatch(filtered, /Composer 2\.5/);
-    assert.match(await (await fetch(`${at}/?models=retired`)).text(), /No models in this view/);
+    const names = (html: string) => [...html.matchAll(/<td><strong>(Claude (?:Opus|Sonnet|Fable|Haiku)[^<]*)<\/strong>/g)].map(m => m[1]);
+    const current = names(text);
+    assert.deepEqual(current.slice(0, 2).sort(), ['Claude Opus 5.6', 'Claude Sonnet 5.6'], 'newest releases come first');
+    assert.ok(current.indexOf('Claude Opus 5.5') < current.indexOf('Claude Opus 5'));
+    const retired = names(await (await fetch(`${at}/?models=retired`)).text());
+    assert.deepEqual(retired, ['Claude Sonnet 4.5', 'Claude Sonnet 4']);
+    assert.ok(retired.every(name => !current.includes(name)), 'retired models leave the current view');
+    assert.match(await (await fetch(`${at}/?models=retired&q=no-such-model`)).text(), /No models match this search/);
     // A direct request from a private address, which the main port would treat as the LAN; and one with a token.
     for (const headers of [{}, { 'cf-ray': 'x' }, { 'cf-ray': 'x', 'cf-access-jwt-assertion': 'anything' }] as Record<string, string>[]) {
       const page = await fetch(`${at}/?q=opus`, { headers });
