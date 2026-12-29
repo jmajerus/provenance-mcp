@@ -1,7 +1,7 @@
 {
-  "revision": 4,
+  "revision": 5,
   "seededFrom": "concept-clusters modules/authoringModelSuggestions.js, 2026-11-27",
-  "note": "Curated layer over models.dev. Each entry maps a credit label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Picker offers come from explicit system assignments. Entries added in revision 3 were retrieved from the 2026-11-27 models.dev snapshot: each originator's own non-deprecated chat and code models, assigned to the systems whose provider crosswalks to that originator. Moving aliases, embeddings, and image, video, and speech models were left out. Revision 4 adds Microsoft's MAI coding models. This snapshot lists them only under github-copilot, with canonical ids microsoft/mai-*, and Copilot and Copilot CLI offer them.",
+  "note": "Curated layer over models.dev. Each entry maps a credit label to a models.dev provider/id, or is a flagged local exception. Dated snapshot ids are preferred over moving aliases. Picker offers come from explicit system assignments. Entries added in revision 3 were retrieved from the 2026-11-27 models.dev snapshot: each originator's own non-deprecated chat and code models, assigned to the systems whose provider crosswalks to that originator. Moving aliases, embeddings, and image, video, and speech models were left out. Revision 4 adds Microsoft's MAI coding models. This snapshot lists them only under github-copilot, with canonical ids microsoft/mai-*, and Copilot and Copilot CLI offer them. Revision 5 follows the 2026-12-29 models.dev snapshot: it adds Claude Opus 5.6 and Claude Sonnet 5.6, and retires four models that Anthropic retired or that their provider no longer lists.",
   "entries": [
     {
       "label": "Composer 2.5",
@@ -429,6 +429,22 @@
     {
       "label": "Claude Sonnet 5.5",
       "model": "anthropic/claude-sonnet-5-5",
+      "systems": [
+        "claude",
+        "claude-code"
+      ]
+    },
+    {
+      "label": "Claude Opus 5.6",
+      "model": "anthropic/claude-opus-5-6",
+      "systems": [
+        "claude",
+        "claude-code"
+      ]
+    },
+    {
+      "label": "Claude Sonnet 5.6",
+      "model": "anthropic/claude-sonnet-5-6",
       "systems": [
         "claude",
         "claude-code"
@@ -924,6 +940,59 @@
       "model": "github-copilot/mai-code-2-flash",
       "systems": ["copilot", "copilot-cli"],
       "note": "Microsoft AI. The snapshot row is github-copilot/mai-code-2-flash; the canonical id is microsoft/mai-code-2-flash."
+    }
+  ],
+  "retirements": [
+    {
+      "label": "Claude Sonnet 4.5",
+      "model": "anthropic/claude-sonnet-4-5-20250929",
+      "effectiveOn": "2026-11-30",
+      "note": "Anthropic's model deprecations page, read 2026-12-29: retired on Anthropic-operated platforms.",
+      "snapshot": {
+        "id": "anthropic/claude-sonnet-4-5-20250929",
+        "provider": "anthropic",
+        "name": "Claude Sonnet 4.5",
+        "family": "claude-sonnet",
+        "released": "2025-09-29",
+        "status": "deprecated"
+      },
+      "recordedAt": "2026-12-29T14:12:42.000Z"
+    },
+    {
+      "label": "Claude Sonnet 4",
+      "model": null,
+      "effectiveOn": "2026-06-15",
+      "note": "Anthropic's model deprecations page, read 2026-12-29: retired on Anthropic-operated platforms.",
+      "snapshot": null,
+      "recordedAt": "2026-12-29T14:12:42.000Z"
+    },
+    {
+      "label": "GPT-5 Mini",
+      "model": "openai/gpt-5-mini",
+      "effectiveOn": null,
+      "note": "Deprecated in the 2026-11-27 models.dev snapshot and no longer listed under openai in the 2026-12-29 one.",
+      "snapshot": {
+        "id": "openai/gpt-5-mini",
+        "provider": "openai",
+        "name": "GPT-5 Mini",
+        "family": "gpt-mini",
+        "released": "2025-08-07",
+        "status": "deprecated"
+      },
+      "recordedAt": "2026-12-29T14:12:42.000Z"
+    },
+    {
+      "label": "MAI-Code-1.1-Flash",
+      "model": "github-copilot/mai-code-1.1-flash",
+      "effectiveOn": null,
+      "note": "No longer listed under github-copilot in the 2026-12-29 models.dev snapshot.",
+      "snapshot": {
+        "id": "github-copilot/mai-code-1.1-flash",
+        "provider": "github-copilot",
+        "name": "MAI-Code-1.1-Flash",
+        "canonical": "microsoft/mai-code-1.1-flash"
+      },
+      "recordedAt": "2026-12-29T14:12:42.000Z"
     }
   ]
 }
