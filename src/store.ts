@@ -1,7 +1,8 @@
 import type { Db } from './db.js';
 import type { ClientFingerprint, Retirement, TableModel } from './rules/table.js';
 import { isOffered } from './offers.js';
-import { NO_SYNC, type ModelSnapshot, type ModelSyncPlan, type ModelSyncState, type ModelSyncStatus } from './models.js';
+import { NO_SYNC, type ModelSnapshot, type ModelSyncPlan, type ModelSyncState, type ModelSyncStatus,
+  type ModelUse, type UsedModel } from './models.js';
 
 /**
  * Sightings and probes. They store only what a client says about itself (name, title, version, user agent,
@@ -183,6 +184,8 @@ const MIGRATIONS: string[] = [
      ORDER BY COALESCE(record->>'undoneAt', record->>'recordedAt') DESC, key LIMIT 1
      ON CONFLICT (key) DO NOTHING;
    DELETE FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0');`,
+  `CREATE TABLE model_uses (key text PRIMARY KEY, system text, system_label text, model text NOT NULL, app text NOT NULL,
+     first_seen timestamptz NOT NULL, last_seen timestamptz NOT NULL, count integer NOT NULL);`,
 ];
 
 /** Check-in events kept for pairing probes; older ones are pruned. */
@@ -657,13 +660,7 @@ export class Store {
       await lockRevision(tx, 'overlay.revision');
       const result = plan(await new Store(tx).modelSyncState());
       const at = new Date();
-      let position = (await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1;
-      for (const e of result.additions) {
-        position += 1;
-        await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
-          VALUES ($1, $2, $3, false, $4, $5, $6, $7)`,
-          [e.label, sightingKey(e.label), e.model, JSON.stringify(e.systems), e.note, position, at]);
-      }
+      await addModels(tx, result.additions, at);
       for (const { id, model } of result.upgrades) {
         await tx.query('UPDATE overlay SET model = $1, local = false, updated_at = $2 WHERE id = $3', [model, at, id]);
       }
@@ -677,6 +674,40 @@ export class Store {
   async failModelSync(at: string, error: string) {
     const status = (await this.getValue<ModelSyncStatus>('models.status')) ?? NO_SYNC;
     await this.setValue('models.status', { ...status, lastAttempt: at, lastError: error });
+  }
+
+  /** Count the models a document credits. True when one of them wasn't on record. */
+  async recordModelUses(uses: readonly ModelUse[], app: string, now = new Date()): Promise<boolean> {
+    let fresh = false;
+    for (const [key, use] of new Map(uses.map(u => [`${u.system ?? ''}:${sightingKey(u.model)}`, u]))) {
+      const { rows } = await this.db.query<{ count: number }>(`INSERT INTO model_uses (key, system, system_label, model, app, first_seen, last_seen, count)
+        VALUES ($1, $2, $3, $4, $5, $6, $6, 1)
+        ON CONFLICT (key) DO UPDATE SET last_seen = EXCLUDED.last_seen, app = EXCLUDED.app, count = model_uses.count + 1 RETURNING count`,
+        [key, use.system, use.systemLabel, use.model, app, now]);
+      if (Number(rows[0].count) === 1) fresh = true;
+    }
+    return fresh;
+  }
+
+  async modelUses(): Promise<UsedModel[]> {
+    return (await this.db.query('SELECT * FROM model_uses ORDER BY first_seen, key')).rows.map(r => ({ key: r.key as string,
+      system: (r.system as string | null) ?? null, systemLabel: (r.system_label as string | null) ?? null, model: r.model as string,
+      app: r.app as string, firstSeen: iso(r.first_seen)!, lastSeen: iso(r.last_seen)!, count: Number(r.count) }));
+  }
+
+  /** Plan and add credited models the catalog lacks, while overlay edits wait. */
+  async applyUsedModels<T extends { additions: OverlayInput[]; status: ModelSyncStatus }>(plan: (state: ModelSyncState, uses: UsedModel[]) => T): Promise<T> {
+    return this.db.transaction(async tx => {
+      await lockRevision(tx, 'overlay.revision');
+      const store = new Store(tx);
+      const result = plan(await store.modelSyncState(), await store.modelUses());
+      if (result.additions.length) {
+        await addModels(tx, result.additions, new Date());
+        await setValueIn(tx, 'models.status', result.status);
+        await bumpRevision(tx);
+      }
+      return result;
+    });
   }
 
   async dismissedModelNotices() { return (await this.getValue<string[]>('models.dismissed')) ?? []; }
@@ -726,6 +757,17 @@ export class Store {
 
 async function setValueIn(db: Db, key: string, value: unknown) {
   await db.query('INSERT INTO kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
+}
+
+/** Append models.dev entries to the catalog. */
+async function addModels(tx: Db, additions: readonly OverlayInput[], at: Date) {
+  let position = (await tx.query<{ p: number | null }>('SELECT MAX(position) AS p FROM overlay')).rows[0]?.p ?? -1;
+  for (const e of additions) {
+    position += 1;
+    await tx.query(`INSERT INTO overlay (label, label_key, model, local, systems, note, position, updated_at)
+      VALUES ($1, $2, $3, false, $4, $5, $6, $7)`,
+      [e.label, sightingKey(e.label), e.model, JSON.stringify(e.systems), e.note, position, at]);
+  }
 }
 
 /** Remember a model someone took out of the catalog, so a models.dev sync doesn't put it back. */

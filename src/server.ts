@@ -282,6 +282,10 @@ export function createApp(options: AppOptions) {
     return changed;
   };
   const logFailure = (message: string) => (error: unknown) => console.error(JSON.stringify({ message, error: String(error) }));
+  /** Note which models a document credits, after the reply: it never slows or fails the caller. */
+  const noteUse = (app: string, contributors: unknown) => {
+    options.modelSync?.noteUse(app, contributors, table.current().table).catch(logFailure('model use not recorded'));
+  };
   options.follower?.onTableChanged(() => { reclassifyAll().catch(logFailure('reclassify failed')); });
   reclassifyAll().catch(logFailure('sighting classification failed'));
 
@@ -413,6 +417,7 @@ export function createApp(options: AppOptions) {
     } catch (error) {
       console.error(JSON.stringify({ message: 'stamp persistence failed', error: String(error) }));
     }
+    noteUse(app, result.provenance.contributors);
     return send(res, 200, result);
   }
 
@@ -597,6 +602,9 @@ export function createApp(options: AppOptions) {
       offers: await offeredLabels(t),
     };
     try {
+      // The document as stored, not the edit, which may be half typed. A save shows up when it is next opened or
+      // stamped. A normalize pass is an app checking its rendering, not a document.
+      if (!options.normalize) noteUse('the provenance editor', (prov as Provenance | null)?.contributors);
       const { provenance, changed, unmatched } = applyEdit(t, prov as Provenance | null, f as EditFields, options);
       return send(res, 200, { provenance, changed, ...(options.storeKind ? { unmatched } : {}), view: editorView(t, provenance, options) });
     } catch (error) {
@@ -950,7 +958,7 @@ export function createApp(options: AppOptions) {
       return send(res, 200, { sightings: await store.listSightings((status as SightingStatus | null) ?? undefined) });
     }
     if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: await reclassifyAll() });
-    if (path === '/api/models/sync' || path === '/api/models/dismiss') {
+    if (path === '/api/models/sync' || path === '/api/models/dismiss' || path === '/api/models/used') {
       const sync = options.modelSync;
       if (!sync) throw new HttpError(404, 'Not syncing models.dev.');
       if (path === '/api/models/sync' && req.method === 'GET') return send(res, 200, { ...(await sync.status()), attention: await sync.attention() });
@@ -958,6 +966,14 @@ export function createApp(options: AppOptions) {
         const body = await readJson(req) as Record<string, unknown> | null;
         const status = await sync.sync({ force: body?.force === true });
         return send(res, 200, { ...status, attention: await sync.attention() });
+      }
+      if (path === '/api/models/used' && req.method === 'GET') return send(res, 200, { models: await store.modelUses() });
+      if (path === '/api/models/used' && req.method === 'POST') {
+        const body = await readJson(req) as { app?: unknown; contributors?: unknown } | null;
+        const app = clipText(body?.app, 64);
+        if (!app || !Array.isArray(body?.contributors)) throw new HttpError(400, 'app and contributors are required.');
+        const credited = await sync.noteUse(app, body.contributors, table.current().table);
+        return send(res, 200, { credited, attention: (await sync.attention()).filter(item => item.kind === 'used') });
       }
       if (path === '/api/models/dismiss' && req.method === 'POST') {
         const key = (await readJson(req) as Record<string, unknown> | null)?.key;

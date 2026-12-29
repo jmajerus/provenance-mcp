@@ -64,7 +64,7 @@ async function main() {
   const follower = new Follower({ store, baseUrl: terminologyUrl, baseTablePath, runtimeTablePath });
   await follower.rebuildTable();
 
-  const modelSync = new ModelSync({ store, follower });
+  const modelSync = new ModelSync({ store, follower, downloads: env.PROVENANCE_MODELS_SYNC !== 'off' });
   const server = createApp({ modelSync, store, access: requestAccessConfig(env, lanHosts), matchTablePath: runtimeTablePath, terminologyUrl, follower, clientsFilePath });
   await follower.start(env.PROVENANCE_FOLLOW !== 'off');
   if (env.PROVENANCE_MODELS_SYNC !== 'off') modelSync.start();

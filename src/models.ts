@@ -1,5 +1,6 @@
-import type { MakerCrosswalk, MatchTable, TableModel, TableSystem } from './rules/table.js';
+import type { MakerCrosswalk, MatchTable, Table, TableModel, TableSystem } from './rules/table.js';
 import { N } from './rules/table.js';
+import { resolve, type Contributor } from './rules/resolve.js';
 import { isOffered } from './offers.js';
 import type { Follower } from './follow.js';
 import { modelKey, type ModelRetirement, type OverlayEntry, type OverlayInput, type Store } from './store.js';
@@ -9,6 +10,9 @@ import { modelKey, type ModelRetirement, type OverlayEntry, type OverlayInput, t
  * table needs, adds new first-party chat and code models to the catalog, and lists what needs a person:
  * models that are no longer listed, companies seen for the first time, and models a hand-kept picker lacks.
  * A failed or implausible download changes nothing.
+ *
+ * Models that documents already credit matter most. The apps' stamps and edits report them (`noteUse`): one
+ * the catalog lacks is added at once when models.dev has it, and otherwise heads the list of what needs a person.
  */
 export const MODELS_URL = 'https://models.dev/api.json';
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -37,6 +41,10 @@ export interface ModelSyncStatus {
   clashes: { model: string; label: string }[];
 }
 export const NO_SYNC: ModelSyncStatus = { lastAttempt: null, lastSuccess: null, lastError: null, added: [], newLabs: [], clashes: [] };
+
+/** A model some document credits, as written there. */
+export interface ModelUse { system: string | null; systemLabel: string | null; model: string }
+export interface UsedModel extends ModelUse { key: string; app: string; firstSeen: string; lastSeen: string; count: number }
 
 export interface ModelSyncState {
   entries: OverlayEntry[]; curated: Map<string, Set<number>>; retirements: Map<string, ModelRetirement>;
@@ -176,6 +184,57 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   };
 }
 
+/** The models a document's agents are credited with. People, and agents with no model, have none. */
+export function modelsCredited(table: Table, contributors: unknown): ModelUse[] {
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap(c => {
+    if (!(typeof c === 'string' || (c && typeof c === 'object' && typeof c.name === 'string'))) return [];
+    const { kind, system, model } = resolve(table, c as Contributor);
+    const written = model.written?.trim();
+    return kind === 'generative' && written && written.length <= 100
+      ? [{ system: system.slug, systemLabel: system.label, model: written }] : [];
+  });
+}
+
+/** A credited model, looked up under its system. "Cursor Grok 4.7" in Cursor is also tried as "Grok 4.7". */
+function lookUp(table: Table, use: ModelUse) {
+  const find = (model: string) => resolve(table, { name: use.systemLabel ?? 'unknown', kind: 'generative', model }).model;
+  const found = find(use.model);
+  const prefix = use.systemLabel ? `${N(use.systemLabel)} ` : null;
+  if (found.id || found.local || !prefix || !N(use.model).startsWith(prefix)) return { ...found, prefixed: false };
+  const rest = find(use.model.trim().slice(prefix.length));
+  return rest.id ? { ...rest, prefixed: true } : { ...found, prefixed: false };
+}
+
+/** Which credited models the catalog lacks: those models.dev has, to add, and the rest, for a person. */
+export function planUsed(table: Table, state: ModelSyncState, uses: readonly UsedModel[], now = new Date()): {
+  additions: OverlayInput[]; missing: UsedModel[]; status: ModelSyncStatus;
+} {
+  const at = now.toISOString();
+  const ids = new Set(state.entries.flatMap(e => e.model ? [e.model.toLowerCase()] : []));
+  const labels = new Set(state.entries.map(e => N(e.label)));
+  const declined = new Set(state.declined);
+  const additions: OverlayInput[] = [];
+  const missing: UsedModel[] = [];
+  for (const use of uses) {
+    if (labels.has(N(use.model))) continue;
+    const found = lookUp(table, use);
+    if (found.local || found.retirement) continue;
+    const id = found.id;
+    // A prefixed name needs an entry of its own, or the credit still wouldn't resolve.
+    if (id && !found.prefixed && ids.has(id.toLowerCase())) continue;
+    const label = found.prefixed ? use.model.trim() : (found.name ?? '').replace(/ \(latest\)$/i, '');
+    if (!id || !label || labels.has(N(label)) || declined.has(id.toLowerCase())) { missing.push(use); continue; }
+    const own = found.prefixed || !found.maker ? [] : ownSystems(found.maker, table.t.systems, table.t.crosswalk ?? [], state.curated);
+    const systems = [...new Set([...own, ...(use.system && !state.curated.has(use.system) ? [use.system] : [])])];
+    additions.push({ label, model: id, local: false, systems, note: `Added ${at.slice(0, 10)}: credited in ${use.app}.` });
+    labels.add(N(label));
+    ids.add(id.toLowerCase());
+  }
+  const added = additions.map(a => ({ label: a.label, model: a.model!, at }));
+  return { additions, missing, status: { ...state.status, added: [...added, ...state.status.added].slice(0, 50) } };
+}
+
 /** The newer of the committed models.dev rows and the synced copy, with the `sources` entry that describes it. */
 export function currentModels(base: MatchTable, synced: ModelSnapshot | null): { models: TableModel[]; source: unknown } {
   const committed = (base.sources.modelsDev as { snapshot?: string } | undefined)?.snapshot ?? '';
@@ -185,13 +244,17 @@ export function currentModels(base: MatchTable, synced: ModelSnapshot | null): {
     : { models: base.models, source: base.sources.modelsDev };
 }
 
-export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer' | 'clash'; label: string; detail: string; model?: string }
+export interface Attention { key: string; kind: 'used' | 'delisted' | 'company' | 'offer' | 'clash'; label: string; detail: string; model?: string;
+  system?: string }
 
 /** What a person should look at. Dismissed keys are left out; a model that is listed again and dropped again gets a new key. */
-export function attention(state: ModelSyncState, models: readonly TableModel[], systems: readonly TableSystem[], dismissed: readonly string[]): Attention[] {
+export function attention(state: ModelSyncState, models: readonly TableModel[], systems: readonly TableSystem[], dismissed: readonly string[],
+  missing: readonly UsedModel[] = []): Attention[] {
   const rows = new Map(models.map(m => [m.id.toLowerCase(), m]));
   const live = state.entries.filter(e => !state.retirements.has(modelKey(e)));
-  const items: Attention[] = [];
+  const items: Attention[] = missing.map(use => ({ key: `used:${use.key}`, kind: 'used', label: use.model,
+    ...(use.system ? { system: use.system } : {}),
+    detail: `In use: ${use.app} credits it${use.systemLabel ? ` in ${use.systemLabel}` : ''}, but it isn't in the catalog and couldn't be matched to models.dev.` }));
   for (const e of live) {
     const row = e.model ? rows.get(e.model.toLowerCase()) : null;
     if (row?.delisted) items.push({ key: `delisted:${row.id}:${row.delisted}`, kind: 'delisted', label: e.label, model: row.id,
@@ -243,14 +306,34 @@ export class ModelSync {
 
   constructor(private opts: {
     store: Store; follower: Follower; url?: string; intervalMs?: number; checkMs?: number; fetchImpl?: typeof fetch;
+    /** False when syncing is off: a credited model then never starts a download. */
+    downloads?: boolean;
   }) {}
 
   async status(): Promise<ModelSyncStatus> { return (await this.opts.store.modelSyncState()).status; }
 
   async attention() {
     const { store, follower } = this.opts;
-    const [state, dismissed, table] = await Promise.all([store.modelSyncState(), store.dismissedModelNotices(), follower.base()]);
-    return attention(state, currentModels(table, state.previous).models, table.systems, dismissed);
+    const [state, dismissed, table, uses] = await Promise.all([store.modelSyncState(), store.dismissedModelNotices(), follower.table(), store.modelUses()]);
+    return attention(state, table.t.models, table.t.systems, dismissed, planUsed(table, state, uses).missing);
+  }
+
+  /** Record the models a document credits, and add any the catalog lacks. Returns how many it credits. */
+  async noteUse(app: string, contributors: unknown, table: Table): Promise<number> {
+    const uses = modelsCredited(table, contributors);
+    if (await this.opts.store.recordModelUses(uses, app)) await this.catalogUsed();
+    return uses.length;
+  }
+
+  /** Add the credited models the catalog lacks. One models.dev doesn't have yet may be brand new: look again within the hour. */
+  async catalogUsed(options: { download?: boolean } = {}): Promise<void> {
+    const { store, follower } = this.opts;
+    const table = await follower.table();
+    const { additions, missing, status } = await store.applyUsedModels((state, uses) => planUsed(table, state, uses));
+    if (additions.length) await follower.rebuildTable();
+    const last = Date.parse(status.lastAttempt ?? '') || 0;
+    if (options.download !== false && this.opts.downloads !== false && Date.now() - last >= 60 * 60 * 1000
+      && missing.some(use => Date.parse(use.firstSeen) > last)) await this.sync();
   }
 
   private async download(): Promise<unknown> {
@@ -274,6 +357,7 @@ export class ModelSync {
       const base = await follower.base();
       await store.applyModelSync(state => planModelSync(raw, base, base.systems, state, options));
       await follower.rebuildTable();
+      await this.catalogUsed({ download: false });
     } catch (error) {
       const lastError = error instanceof Error ? error.message : String(error);
       console.error(JSON.stringify({ message: 'models.dev sync failed', error: lastError }));
@@ -292,7 +376,7 @@ export class ModelSync {
 
   /** Look every hour, so a failed sync is retried within the hour and a restart doesn't cause an extra one. */
   start() {
-    const check = () => this.due().then(due => due ? this.sync() : null)
+    const check = () => this.due().then(due => due ? this.sync().then(() => {}) : this.catalogUsed())
       .catch(error => console.error(JSON.stringify({ message: 'models.dev sync check failed', error: String(error) })));
     void check();
     this.timer = setInterval(() => void check(), this.opts.checkMs ?? 60 * 60 * 1000);

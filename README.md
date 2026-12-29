@@ -49,6 +49,7 @@ applications don't stamp.
 | `POST /api/probes` | A probe relayed by another server for clients this service can't see directly (stdio): `{probe: ProbeRecord, transport: "stdio" \| "http", via: "<relaying server>"}`. The record is rebuilt from known fields (metadata keys only, clientInfo name/title/version, no Access assertion) and stored with `transport` and `via`; answers `201 {probe}`. |
 | `GET /api/models/sync` | How current the models.dev copy is: last sync, last error, models added lately, and `attention`, what needs a person. |
 | `POST /api/models/sync` | Sync with models.dev now. `{force: true}` accepts a download that was refused for looking incomplete. |
+| `GET /api/models/used`, `POST /api/models/used` | The models that documents credit, with first and last use. POST reports a document's credits directly: `{app, contributors}`. |
 | `POST /api/models/dismiss` | Hide one notice: `{key}` from `attention`. |
 | `GET /api/follow` | How far the service has followed `generative-systems`: cursor, last tick, errors, holds. |
 | `POST /api/follow/tick` | Follow now instead of waiting for the 5-minute tick. |
@@ -244,8 +245,14 @@ are `POST /api/credit`'s `errors` and the conformance fixtures.
 
 ## Models
 
-The service syncs with [models.dev](https://models.dev) once a day. No rebuild
-or deploy is needed for a new model:
+**A model that a document credits belongs in the catalog.** Every document that
+an app stamps, or opens in the provenance editor, shows the service which models
+it credits. One the catalog lacks is added at once if models.dev has it. If
+models.dev doesn't, the service checks again within the hour, and the admin
+page's **Status** tab lists the model first under **Needs a decision**.
+
+The service also syncs with [models.dev](https://models.dev) once a day. No
+rebuild or deploy is needed for a new model:
 
 - A new chat or code model from a company in the census joins the catalog, and
   the pickers of that company's own active systems.
