@@ -19,6 +19,7 @@ applications don't stamp.
 | Route | Purpose |
 |---|---|
 | `GET /` | Public read-only catalog at `https://provenance.majerus.us/`: systems, model aliases and which systems offer them, credit templates, and client identification rules. Nothing on the page changes the catalog. |
+| `GET /match-table.json` | Public port only: the match table in schema 1, as `/api/match-table` serves it on the LAN, at `https://provenance.majerus.us/match-table.json`. iasp-build's releases download it. |
 | `POST /mcp` | MCP, stateless, on the v2 server SDK: 2026-07-28 clients are served on the per-request envelope, 2025-era clients by the stateless legacy fallback. One read-only tool, `probe_mcp_client`, for calibrating client identification. Every `initialize`, and every 2026-07-28 request's envelope clientInfo, is recorded as a silent check-in. |
 | `GET /admin` | The admin page: model overlay editor, client rules editor, sightings review, stamps, probes (with rule drafts), follow status, credit templates (read-only). |
 | `GET /api/overlay`, `POST /api/overlay`, `PUT`/`DELETE /api/overlay/{id}` | The model overlay, owned by the service (seeded from data/overlay.json on first start). Edits take effect at once in the served table. |
@@ -200,8 +201,12 @@ the sibling servers. A visitor on the public hostname can read the catalog
 and cannot update it.
 
 Route the public hostname to port 8001 (`http://provenance-mcp.localdomain:8001`),
-visitors' own port, as in the sibling services. It serves the catalog and its
-icon and answers 404 to everything else, whatever headers a request carries.
+visitors' own port, as in the sibling services. It serves the catalog, its
+icon and `/match-table.json`, and answers 404 to everything else, whatever
+headers a request carries.
+iasp-build's release workflow downloads `/match-table.json` from GitHub, whose
+machines Cloudflare's bot protection challenges (403, `cf-mitigated:
+challenge`), so that path has to be let through.
 On port 8000 the catalog needs Access, like everything else but health, the
 icon, and the editor element.
 Let the public tunnel's connector reach port 8001 and block it from port 8000,
@@ -232,7 +237,7 @@ Environment variables:
 - `PROVENANCE_MODELS_SYNC=off`, which disables the daily models.dev sync (the last synced copy still applies);
 - `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;
-- `PROVENANCE_PUBLIC_PORT`, the port that serves only the public catalog, default `8001`; `off` closes it;
+- `PROVENANCE_PUBLIC_PORT`, the port that serves only the public catalog and match table, default `8001`; `off` closes it;
 - `TERMINOLOGY_URL`, which defaults to `http://terminology-mcp.localdomain:8000`;
 - `ACCESS_TEAM_DOMAIN`.
 

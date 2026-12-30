@@ -167,7 +167,27 @@ test('the public port defaults to 8001, can be turned off, and never shares the 
   for (const value of ['8000', '0', '65536', '80.5', 'on']) assert.throws(() => publicPort(value, 8000), /PROVENANCE_PUBLIC_PORT/);
 });
 
-test('the public port serves the catalog and nothing else, whoever asks', async () => {
+test('the public port serves the match table as a file', async () => {
+  const visitors = createPublicApp({ matchTablePath: tablePath });
+  await new Promise<void>(resolve => visitors.listen(0, '127.0.0.1', resolve));
+  const at = `http://127.0.0.1:${(visitors.address() as AddressInfo).port}/match-table.json`;
+  try {
+    const lan = await (await fetch(`${base}/api/match-table`)).text();
+    for (const encoding of ['gzip', 'identity']) {
+      const res = await fetch(at, { headers: { 'accept-encoding': encoding } });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-encoding'), encoding === 'gzip' ? 'gzip' : null);
+      assert.match(String(res.headers.get('content-type')), /application\/json/);
+      assert.equal(await res.text(), lan, 'the table the LAN gets');
+    }
+    const head = await fetch(at, { method: 'HEAD' });
+    assert.deepEqual([head.status, await head.text()], [200, '']);
+    assert.equal((await fetch(at, { headers: { 'if-none-match': String(head.headers.get('etag')) } })).status, 304);
+    assert.equal((await fetch(at, { method: 'POST' })).status, 405);
+  } finally { visitors.close(); }
+});
+
+test('the public port serves the catalog, the match table and nothing else, whoever asks', async () => {
   const visitors = createPublicApp({ matchTablePath: tablePath });
   await new Promise<void>(resolve => visitors.listen(0, '127.0.0.1', resolve));
   const at = `http://127.0.0.1:${(visitors.address() as AddressInfo).port}`;

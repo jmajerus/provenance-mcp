@@ -880,6 +880,9 @@ recorded when the system offers them. An app can provide its own override.
   The census `asOf` must equal the snapshot date.
 - **Consumers** don't vendor the table. They query the service, which serves
   the committed table merged with live systems and the database's overlay.
+- **iasp-build** asks `/api/credit` when it builds. It is also published for
+  people without this service, so each release takes a fallback copy from
+  `/match-table.json` on the public port, which GitHub can reach.
 - **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
 - **Concept Clusters' pickers** read `GET /api/match-table` at run time.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped

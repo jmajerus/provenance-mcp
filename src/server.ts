@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
+import { gzipSync } from 'node:zlib';
 import type { JWTVerifyGetKey } from 'jose';
 import { AccessError, authorizeRequest, type RequestAccessConfig } from './access.js';
 import { PER_REQUEST_CLIENT_INFO, createMcpServer } from './mcp.js';
@@ -229,18 +231,39 @@ function sendCatalog(table: MatchTable, req: IncomingMessage, res: ServerRespons
 }
 
 /**
+ * The served match table (schema 1) as a public file, for tools that can't reach this service on the LAN: iasp-build's
+ * releases take it as their fallback list. Compressed once per table, so repeated downloads cost little.
+ */
+function matchTableFile(table: MatchTable) {
+  let made: { text: string; gzip: Buffer; etag: string } | null = null;
+  return (req: IncomingMessage, res: ServerResponse) => {
+    const text = table.current().legacyText;
+    if (made?.text !== text) made = { text, gzip: gzipSync(text), etag: `W/"${createHash('sha256').update(text).digest('hex').slice(0, 32)}"` };
+    const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300', etag: made.etag,
+      vary: 'accept-encoding', 'x-content-type-options': 'nosniff' };
+    if (header(req, 'if-none-match') === made.etag) return void res.writeHead(304, headers).end();
+    const zipped = /\bgzip\b/.test(header(req, 'accept-encoding') ?? '');
+    const body = zipped ? made.gzip : Buffer.from(text);
+    res.writeHead(200, { ...headers, ...(zipped ? { 'content-encoding': 'gzip' } : {}), 'content-length': body.length });
+    res.end(req.method === 'HEAD' ? undefined : body);
+  };
+}
+
+/**
  * The app for visitors only, on a port of its own, so a firewall can let the public tunnel reach it and nothing else
  * here. It has no store, never reads an Access token, and has no LAN exception: whoever asks, and whatever headers
- * they send, they get the catalog and its icon, and a 404 for the rest.
+ * they send, they get the catalog, its icon and the match table, and a 404 for the rest.
  */
 export function createPublicApp(options: { matchTablePath: string }) {
   const table = new MatchTable(options.matchTablePath);
+  const sendTable = matchTableFile(table);
   return createServer((req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost');
-      if (url.pathname !== '/' && url.pathname !== '/favicon.svg') return void send(res, 404, { error: 'Not found.' });
+      if (!['/', '/favicon.svg', '/match-table.json'].includes(url.pathname)) return void send(res, 404, { error: 'Not found.' });
       if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, { allow: 'GET, HEAD' }).end();
       if (url.pathname === '/favicon.svg') sendFavicon(req, res);
+      else if (url.pathname === '/match-table.json') sendTable(req, res);
       else sendCatalog(table, req, res, url, false);
     } catch (error) {
       console.error(JSON.stringify({ message: 'public request failed', error: String(error) }));
