@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { MakerCrosswalk, MatchTable, TableModel, TableSystem } from './rules/table.js';
 import { N } from './rules/table.js';
 import { isOffered } from './offers.js';
@@ -26,7 +27,8 @@ type Census = Pick<MatchTable, 'makers' | 'crosswalk'>;
 
 /** A first-party chat or code model that may be added to the catalog. */
 export interface Candidate { id: string; name: string; maker: string }
-export interface ModelSnapshot { fetchedAt: string; census: string; models: TableModel[] }
+/** `base` identifies the committed companies and rows the copy was made with (`baseKey`). */
+export interface ModelSnapshot { fetchedAt: string; base: string; models: TableModel[] }
 export interface ModelSyncStatus {
   lastAttempt: string | null; lastSuccess: string | null; lastError: string | null;
   /** Catalog changes made by the latest syncs, newest first. */
@@ -52,8 +54,9 @@ export interface ModelSyncPlan {
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const labOf = (id: string | null | undefined) => (id && id.indexOf('/') > 0 ? id.slice(0, id.indexOf('/')) : null);
 const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-/** The companies a stored copy was read for. A deploy that changes the census makes the copy due again. */
-export const censusKey = (census: Census) => census.makers.map(m => m.id).sort(byCode).join(',');
+/** Changes when a deploy brings another census or other models.dev rows, which makes the stored copy due again. */
+export const baseKey = (base: Pick<MatchTable, 'makers' | 'models'>) =>
+  createHash('sha256').update(JSON.stringify([base.makers.map(m => m.id).sort(byCode), base.models])).digest('hex');
 /** A name that moves from one model to the next, so it can't credit a particular one. */
 const isMovingAlias = (id: string, name: string) => /-latest$/i.test(id) || /\blatest\)?$/i.test(name);
 
@@ -112,21 +115,13 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   options: { now?: Date; force?: boolean } = {}): ModelSyncPlan {
   const at = (options.now ?? new Date()).toISOString();
   const { models, candidates } = readCatalog(raw, base);
-  const previous = currentModels(base, state.previous).models;
+  const previous = currentModels(base, state.previous, state.entries).models;
   if (!options.force) checkPlausible(models, previous, base);
 
-  // Rows that credits may name outlive their listing: every maker's, and any the catalog uses.
   const makers = new Set(base.makers.map(m => m.id));
-  const listed = new Set(models.map(m => m.id.toLowerCase()));
   const used = new Set(state.entries.flatMap(e => e.model ? [e.model.toLowerCase()] : []));
   const providers = new Set(models.map(m => m.provider));
-  for (const row of previous) {
-    const lab = labOf(row.canonical);
-    if (listed.has(row.id.toLowerCase())) continue;
-    if (!makers.has(row.provider) && !(lab && makers.has(lab) && !providers.has(lab)) && !used.has(row.id.toLowerCase())) continue;
-    const { retirement: _retirement, ...rest } = row;
-    models.push({ ...rest, delisted: row.delisted ?? at.slice(0, 10) });
-  }
+  models.push(...keptRows(models, previous, base, state.entries).map(row => ({ ...row, delisted: row.delisted ?? at.slice(0, 10) })));
 
   const byLabel = new Map(state.entries.map(e => [N(e.label), e]));
   const declined = new Set(state.declined);
@@ -169,20 +164,37 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   const newLabs = [...new Set([...named, ...unattributed])].filter(lab => !known.has(lab) && !makers.has(lab) && !flagged.has(lab))
     .sort(byCode).map(id => ({ id, at }));
   return {
-    snapshot: { fetchedAt: at, census: censusKey(base), models },
+    snapshot: { fetchedAt: at, base: baseKey(base), models },
     additions, upgrades,
     status: { lastAttempt: at, lastSuccess: at, lastError: null, clashes, added: [...added, ...state.status.added].slice(0, 50),
       newLabs: [...state.status.newLabs.filter(l => !makers.has(l.id)), ...newLabs] },
   };
 }
 
-/** The newer of the committed models.dev rows and the synced copy, with the `sources` entry that describes it. */
-export function currentModels(base: MatchTable, synced: ModelSnapshot | null): { models: TableModel[]; source: unknown } {
+/** Rows missing from `models` that credits may still name: every maker's, and any the catalog uses. */
+function keptRows(models: readonly TableModel[], other: readonly TableModel[], census: Census, entries: readonly { model: string | null }[]): TableModel[] {
+  const makers = new Set(census.makers.map(m => m.id));
+  const listed = new Set(models.map(m => m.id.toLowerCase()));
+  const providers = new Set(models.map(m => m.provider));
+  const used = new Set(entries.flatMap(e => e.model ? [e.model.toLowerCase()] : []));
+  return other.filter(row => {
+    const lab = labOf(row.canonical);
+    return !listed.has(row.id.toLowerCase())
+      && (makers.has(row.provider) || !!(lab && makers.has(lab) && !providers.has(lab)) || used.has(row.id.toLowerCase()));
+  }).map(({ retirement: _retirement, ...row }) => row);
+}
+
+/**
+ * The newer of the committed models.dev rows and the synced copy, with the `sources` entry that describes it.
+ * Rows only the other one has are kept too: a deploy can bring rows the synced copy never had, and the reverse.
+ */
+export function currentModels(base: MatchTable, synced: ModelSnapshot | null, entries: readonly { model: string | null }[]): { models: TableModel[]; source: unknown } {
+  if (!synced) return { models: base.models, source: base.sources.modelsDev };
   const committed = (base.sources.modelsDev as { snapshot?: string } | undefined)?.snapshot ?? '';
-  const date = synced?.fetchedAt.slice(0, 10) ?? '';
-  return synced && date >= committed
-    ? { models: synced.models, source: { snapshot: date, syncedAt: synced.fetchedAt, followed: true } }
-    : { models: base.models, source: base.sources.modelsDev };
+  const date = synced.fetchedAt.slice(0, 10);
+  const [newer, older] = date >= committed ? [synced.models, base.models] : [base.models, synced.models];
+  return { models: [...newer, ...keptRows(newer, older, base, entries)],
+    source: date >= committed ? { snapshot: date, syncedAt: synced.fetchedAt, followed: true } : base.sources.modelsDev };
 }
 
 export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer' | 'clash'; label: string; detail: string; model?: string }
@@ -240,6 +252,8 @@ export async function readLimited(res: Response, limit: number): Promise<string>
 export class ModelSync {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<ModelSyncStatus> | null = null;
+  /** A sync was saved but may not be served yet. Kept here because the database may be what failed; a restart rebuilds anyway. */
+  private unserved = false;
 
   constructor(private opts: {
     store: Store; follower: Follower; url?: string; intervalMs?: number; checkMs?: number; fetchImpl?: typeof fetch;
@@ -250,7 +264,7 @@ export class ModelSync {
   async attention() {
     const { store, follower } = this.opts;
     const [state, dismissed, table] = await Promise.all([store.modelSyncState(), store.dismissedModelNotices(), follower.base()]);
-    return attention(state, currentModels(table, state.previous).models, table.systems, dismissed);
+    return attention(state, currentModels(table, state.previous, state.entries).models, table.systems, dismissed);
   }
 
   private async download(): Promise<unknown> {
@@ -269,11 +283,14 @@ export class ModelSync {
 
   private async run(options: { force?: boolean }): Promise<ModelSyncStatus> {
     const { store, follower } = this.opts;
+    const serve = async () => { await follower.rebuildTable(); this.unserved = false; };
     try {
+      if (this.unserved) await serve();
       const raw = await this.download();
       const base = await follower.base();
-      await store.applyModelSync(state => planModelSync(raw, base, base.systems, state, options));
-      await follower.rebuildTable();
+      const plan = (state: ModelSyncState) => planModelSync(raw, base, base.systems, state, options);
+      await store.applyModelSync(state => { const result = plan(state); this.unserved = true; return result; });
+      await serve();
     } catch (error) {
       const lastError = error instanceof Error ? error.message : String(error);
       console.error(JSON.stringify({ message: 'models.dev sync failed', error: lastError }));
@@ -283,11 +300,12 @@ export class ModelSync {
     return this.status();
   }
 
-  /** True when the stored copy is a day old, or was read for another set of companies. */
+  /** True when the last sync isn't served yet, or the stored copy is a day old or was made with another committed table. */
   async due(now = new Date()): Promise<boolean> {
+    if (this.unserved) return true;
     const { previous } = await this.opts.store.modelSyncState();
     if (!previous) return true;
-    return now.getTime() - Date.parse(previous.fetchedAt) >= (this.opts.intervalMs ?? DAY) || previous.census !== censusKey(await this.opts.follower.base());
+    return now.getTime() - Date.parse(previous.fetchedAt) >= (this.opts.intervalMs ?? DAY) || previous.base !== baseKey(await this.opts.follower.base());
   }
 
   /** Look every hour, so a failed sync is retried within the hour and a restart doesn't cause an extra one. */

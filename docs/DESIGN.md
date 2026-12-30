@@ -957,8 +957,11 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 
 `src/models.ts` downloads models.dev's `api.json` once a day, and on demand with
 `POST /api/models/sync`. It checks hourly whether a sync is due, so a failure is
-retried within the hour. The rows are stored in the database, and the runtime
-table uses them unless the committed table is newer.
+retried within the hour. That includes a sync that was saved but whose table
+rebuild failed. The rows are stored in the database, and the runtime table uses
+them unless the committed table is newer. Kept rows (below) that only one of the
+two has are served as well. A deploy that changes the committed rows or the
+census makes a sync due at once.
 
 - **Added automatically:** a model that a census company lists itself, isn't
   deprecated, writes text and can use tools. That leaves out embeddings, image

@@ -135,7 +135,7 @@ export class Follower {
   private async buildTable(snapshot: Snapshot | null) {
     const { overlay, clients, models: synced } = await this.opts.store.tableSettings();
     let table = await this.base(snapshot);
-    const modelsDev = currentModels(table, synced);
+    const modelsDev = currentModels(table, synced, overlay?.entries ?? table.modelAliases ?? table.overlay);
     const base: MatchTable = { ...table, models: modelsDev.models, sources: { ...table.sources, modelsDev: modelsDev.source } };
     table = base;
     const slugs = table.systems.map(x => x.slug);

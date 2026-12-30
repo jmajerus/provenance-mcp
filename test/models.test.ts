@@ -52,7 +52,7 @@ async function setup(extra: ReturnType<typeof entry>[] = [], curated: Record<str
   const sync = new ModelSync({ store, follower, url });
   const table = () => new Table(JSON.parse(readFileSync(runtimeTablePath, 'utf8')) as MatchTable);
   const find = async (label: string) => (await store.listOverlay()).find(e => e.label === label);
-  return { store, follower, sync, table, find, runtimeTablePath };
+  return { store, follower, sync, table, find, baseTablePath, runtimeTablePath };
 }
 
 test('only first-party chat and code models that can be credited by name are candidates', () => {
@@ -166,7 +166,7 @@ test('a failed or implausible download changes nothing, and can be accepted by h
 });
 
 test('a company with its own list is flagged once, and a sync is due daily or after a census change', async () => {
-  const { store, sync } = await setup();
+  const { sync, baseTablePath } = await setup();
   assert.equal(await sync.due(), true);
   const catalog = upstream();
   catalog.newlab = { models: { one: chat('One', { canonical_model_id: 'newlab/one' }), two: chat('Two', { canonical_model_id: 'tuner/two' }) } };
@@ -176,9 +176,54 @@ test('a company with its own list is flagged once, and a sync is due daily or af
   assert.deepEqual((await sync.attention()).map(a => a.key), ['company:newlab']);
   assert.equal(await sync.due(), false);
   assert.equal(await sync.due(new Date(Date.now() + 25 * 60 * 60 * 1000)), true);
-  const snapshot = (await store.getValue<Row>('models.snapshot'))!;
-  await store.setValue('models.snapshot', { ...snapshot, census: 'anthropic' });
+  const table = JSON.parse(readFileSync(baseTablePath, 'utf8')) as MatchTable;
+  writeFileSync(baseTablePath, JSON.stringify({ ...table, makers: table.makers.slice(1) }));
   assert.equal(await sync.due(), true);
+});
+
+test('rows that only the committed table or only the synced copy has survive the other one', async () => {
+  const { store, sync, follower, table, baseTablePath } = await setup();
+  const catalog = upstream();
+  catalog.anthropic.models['claude-opus-9'] = chat('Claude Opus 9');
+  serve(catalog);
+  await sync.sync();
+  assert.equal(await sync.due(), false);
+  const today = (await store.getValue<{ fetchedAt: string }>('models.snapshot'))!.fetchedAt.slice(0, 10);
+  const old = { ...base.models[0], id: 'anthropic/claude-old', name: 'Claude Old', delisted: '2026-11-01' };
+  const deploy = async (snapshot: string) => {
+    writeFileSync(baseTablePath, JSON.stringify({ ...base, sources: { ...base.sources, modelsDev: { snapshot } }, models: [...base.models, old] }));
+    await follower.rebuildTable();
+  };
+  for (const date of ['2026-01-01', today, '2999-01-01']) {
+    await deploy(date);
+    assert.equal(table().modelsById.get('anthropic/claude-old')?.delisted, '2026-11-01', `committed row, table of ${date}`);
+    assert.ok(table().modelsById.get('anthropic/claude-opus-9'), `synced row, table of ${date}`);
+  }
+  await deploy(today);
+  assert.equal(await sync.due(), true, 'a deploy with other rows makes a sync due');
+  await sync.sync();
+  assert.equal(await sync.due(), false);
+  assert.equal(table().modelsById.get('anthropic/claude-old')?.delisted, '2026-11-01');
+});
+
+test('a rebuild that fails after the catalog was saved is retried, even while models.dev is down', async () => {
+  const { store, follower, sync, table } = await setup();
+  const catalog = upstream();
+  catalog.anthropic.models['claude-opus-9'] = chat('Claude Opus 9');
+  serve(catalog);
+  const rebuild = follower.rebuildTable;
+  const fail = store.failModelSync;
+  follower.rebuildTable = async () => { throw new Error('disk full'); };
+  store.failModelSync = async () => { throw new Error('database gone'); };
+  await sync.sync();
+  assert.equal(table().modelsById.get('anthropic/claude-opus-9'), undefined);
+  assert.equal(await sync.due(), true, 'retried although the error could not be stored');
+  follower.rebuildTable = rebuild;
+  store.failModelSync = fail;
+  answer = { status: 503, body: '{}' };
+  await sync.sync();
+  assert.ok(table().modelsById.get('anthropic/claude-opus-9'), 'served without a new download');
+  assert.equal(await sync.due(), false);
 });
 
 test('a new company is flagged when its rows name no lab, and a new reseller is not', async () => {
