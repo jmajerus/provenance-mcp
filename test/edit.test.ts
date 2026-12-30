@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { Table, type ClientFingerprint, type MatchTable } from '../src/rules/table.js';
 import { fields, resolve } from '../src/rules/resolve.js';
 import { renderCreditLine } from '../src/rules/credit.js';
-import { applyEdit, editorView, EditError, partOf, type EditFields, type EditOptions } from '../src/rules/edit.js';
+import { applyEdit, editorView, EditError, partOf, selectedModels, type EditFields, type EditOptions } from '../src/rules/edit.js';
 import type { Provenance } from '../src/rules/collaboration.js';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
@@ -55,6 +55,21 @@ test('saving the view unchanged changes nothing', () => {
     assert.equal(r.changed, false, JSON.stringify(p));
     assert.deepEqual(r.provenance, p);
   }
+});
+
+test('only a model the credit did not have counts as selected', () => {
+  const chosen = (p: Provenance, f: EditFields, o: EditOptions = CC) => selectedModels(table, p, edit(p, f, o)).map(s => [s.system, s.label, s.model]);
+  const opus: Provenance = { collaboration: 'ai', contributors: ['Claude (Opus 5)'] };
+  assert.deepEqual(chosen(opus, viewFields(opus)), [], 'saved unchanged');
+  assert.deepEqual(chosen({ collaboration: 'ai', contributors: ['Claude (Claude Opus 5)'] }, {}, { ...CC, normalize: true }), [], 'only rewritten');
+  const row = { key: 'claude (opus 5)' };
+  assert.deepEqual(chosen(opus, { rows: [{ ...row, reasoning: 'high' }] }), []);
+  assert.deepEqual(chosen(opus, { rows: [{ ...row, system: 'claude-code', model: 'Claude Opus 5' }] }), [], 'moved within the family');
+  assert.deepEqual(chosen(opus, { rows: [{ ...row, model: '' }] }), [], 'cleared');
+  assert.deepEqual(chosen(opus, { rows: [{ ...row, model: 'Claude Opus 5.5' }] }), [['claude', 'Claude Opus 5.5', 'anthropic/claude-opus-5-5']]);
+  assert.deepEqual(chosen(opus, { add: { system: 'cursor', model: 'Composer 2.5' } }), [['cursor', 'Composer 2.5', null]], 'a local model');
+  assert.deepEqual(chosen({ collaboration: 'ai', contributors: [{ name: 'generative assistance', kind: 'generative' }] },
+    { identify: { system: 'claude', model: 'Claude Opus 5' } }), [['claude', 'Claude Opus 5', 'anthropic/claude-opus-5']]);
 });
 
 test('your part sets the mode and credits you by the name the app gives', () => {
@@ -232,7 +247,7 @@ after(async () => { server.close(); await store.close(); });
 const post = (body: unknown) => fetch(`${base}/api/edit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const options = { authorName: 'Jane Editor', modelForm: 'label', mixedDefault: 'aiPrimary', suffixes: true, collapseFamilies: true };
 
-test('POST /api/edit applies the fields and returns the view; it stores nothing', async () => {
+test('POST /api/edit applies the fields and returns the view; it stores no stamp', async () => {
   const res = await post({ provenance: stamped, fields: { part: 'humanPrimary' }, options });
   assert.equal(res.status, 200);
   const r = await res.json() as { provenance: Provenance; changed: boolean; view: { creditLine: string; part: string } };
@@ -376,4 +391,41 @@ test('storeKind replaces an invalid stored kind with the derived one', () => {
   const r = applyEdit(table, prov, {}, { ...CC, storeKind: true, normalize: true });
   assert.deepEqual(r.provenance.contributors, [{ name: 'Sam', kind: 'human' }, { name: 'Grok', kind: 'generative' }]);
   assert.deepEqual(r.unmatched, ['Sam']);
+});
+
+test('models chosen in the editor are counted once a day per credit, by month', async () => {
+  const totals = async () => await (await fetch(`${base}/api/selections`)).json() as
+    { months: string[]; models: { label: string; model: string | null; total: number; months: Record<string, number>; systems: Record<string, number> }[] };
+  const count = async () => Object.fromEntries((await totals()).models.map(m => [m.label, m.total]));
+  await store.db.query('DELETE FROM selections');
+  assert.deepEqual(await totals(), { months: [], models: [] });
+  const choose = (provenance: Provenance, model: string, extra: EditFields = {}) =>
+    post({ provenance, fields: { rows: [{ key: String(provenance.contributors![0]).toLowerCase(), model }], ...extra }, options });
+  const claude: Provenance = { collaboration: 'ai', contributors: ['Claude (Sonnet 5)'] };
+  // Three previews at once, one after another change, and the save.
+  await Promise.all([1, 2, 3].map(() => choose(claude, 'Claude Opus 5.5')));
+  await choose(claude, 'Claude Opus 5.5', { part: 'aiPrimary' });
+  assert.deepEqual(await count(), { 'Claude Opus 5.5': 1 });
+  await choose({ ...claude, contributors: ['Claude (Sonnet 5)', 'Pat Other'], collaboration: 'aiPrimary' }, 'Claude Opus 5.5');
+  await choose({ collaboration: 'ai', contributors: ['Cursor'] }, 'Composer 2.5');
+  assert.deepEqual(await count(), { 'Claude Opus 5.5': 2, 'Composer 2.5': 1 });
+  assert.equal((await choose(claude, 'Claude Opus 5', { part: 'human' })).status, 422);
+  assert.equal((await count())['Claude Opus 5'], undefined, 'a refused edit chooses nothing');
+
+  // A local model keeps its history when models.dev lists it later.
+  await store.countSelection('2026-01-31', { system: 'claude-code', model: null, label: 'Claude Opus 5.5' });
+  const { months, models } = await totals();
+  const month = new Date().toISOString().slice(0, 7);
+  assert.deepEqual(months, ['2026-01', month]);
+  assert.deepEqual(models[0], { label: 'Claude Opus 5.5', model: 'anthropic/claude-opus-5-5', total: 3,
+    months: { '2026-01': 1, [month]: 2 }, systems: { claude: 2, 'claude-code': 1 } });
+
+  // A count that can't be stored never fails the edit, and is taken up by the next preview.
+  const countSelection = store.countSelection;
+  store.countSelection = async () => { throw new Error('database gone'); };
+  const error = console.error; console.error = () => {};
+  try { assert.equal((await choose(claude, 'Claude Opus 5')).status, 200); }
+  finally { store.countSelection = countSelection; console.error = error; }
+  await choose(claude, 'Claude Opus 5');
+  assert.equal((await count())['Claude Opus 5'], 1);
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,7 +26,7 @@ import { reconcile, stamp } from './rules/stamp.js';
 import { identify } from './rules/identify.js';
 import { resolve, fields as contributorFields, type Contributor } from './rules/resolve.js';
 import { bylineName, renderCreditLine, type CreditParams } from './rules/credit.js';
-import { applyEdit, editorView, EditError, fieldsProblem, provenanceProblem, type EditFields, type EditOptions } from './rules/edit.js';
+import { applyEdit, editorView, EditError, fieldsProblem, provenanceProblem, selectedModels, type EditFields, type EditOptions } from './rules/edit.js';
 import { validate } from './rules/collaboration.js';
 import type { Frame } from './rules/identify.js';
 import { probeFrame, suggestFromProbe, validateClientRule } from './client-rules.js';
@@ -598,11 +599,51 @@ export function createApp(options: AppOptions) {
     };
     try {
       const { provenance, changed, unmatched } = applyEdit(t, prov as Provenance | null, f as EditFields, options);
+      await countSelections(t, prov as Provenance | null, provenance);
       return send(res, 200, { provenance, changed, ...(options.storeKind ? { unmatched } : {}), view: editorView(t, provenance, options) });
     } catch (error) {
       if (!(error instanceof EditError)) throw error;
       return send(res, 422, { error: { code: error.code, message: error.message }, view: editorView(t, prov as Provenance | null, options) });
     }
+  }
+
+  /**
+   * Count the models a person chose. One edit asks for many previews and then a save, so the same choice on the
+   * same credit counts once a day. Never fails the edit.
+   */
+  const counted = { day: '', seen: new Set<string>() };
+  async function countSelections(t: Table, prior: Provenance | null, next: Provenance) {
+    try {
+      const day = new Date().toISOString().slice(0, 10);
+      if (counted.day !== day) Object.assign(counted, { day, seen: new Set<string>() });
+      const credit = [prior?.collaboration, prior?.reviewedBy, (prior?.contributors ?? []).map(c => [contributorFields(c).name, contributorFields(c).model])];
+      for (const selection of selectedModels(t, prior, next)) {
+        const key = createHash('sha256').update(JSON.stringify([credit, selection.system, selection.label])).digest('hex');
+        if (counted.seen.has(key)) continue;
+        counted.seen.add(key);
+        await store.countSelection(day, selection).catch(error => { counted.seen.delete(key); throw error; });
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ message: 'selection count failed', error: String(error) }));
+    }
+  }
+
+  /** Selections per model under its current label, most selected first, with totals by month and by system. */
+  async function selectionTotals() {
+    const t = table.current().table;
+    const models = new Map<string, { label: string; model: string | null; total: number; months: Record<string, number>; systems: Record<string, number> }>();
+    const rows = await store.listSelections();
+    for (const row of rows) {
+      const label = (row.model && (t.pickerLabelFor(row.model) ?? t.modelsById.get(row.model.toLowerCase())?.name)) || row.label;
+      const entry = models.get(normalise(label)) ?? { label, model: null, total: 0, months: {}, systems: {} };
+      entry.model ??= row.model;
+      entry.total += row.count;
+      entry.months[row.month] = (entry.months[row.month] ?? 0) + row.count;
+      entry.systems[row.system] = (entry.systems[row.system] ?? 0) + row.count;
+      models.set(normalise(label), entry);
+    }
+    return { months: [...new Set(rows.map(r => r.month))].sort(),
+      models: [...models.values()].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label)) };
   }
 
   /** Model labels each system's picker offers (the same entries GET /api/offers/:slug serves). */
@@ -1026,6 +1067,7 @@ export function createApp(options: AppOptions) {
     if (path === '/api/credit' && req.method === 'POST') return handleCredit(req, res);
     if (path === '/api/edit' && req.method === 'POST') return handleEdit(req, res);
     if (path === '/api/credit/correct' && req.method === 'POST') return correctHistoricalCredit(req, res);
+    if (path === '/api/selections' && req.method === 'GET') return send(res, 200, await selectionTotals());
     if (path === '/api/stamps' && req.method === 'GET') {
       const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 1000);
       return send(res, 200, { stamps: await store.listStamps(limit, url.searchParams.get('app') ?? undefined) });

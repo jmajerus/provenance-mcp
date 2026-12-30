@@ -126,6 +126,7 @@ export const ADMIN_PAGE = `<!doctype html>
     <button role="tab" data-tab="models" aria-selected="true">Models</button>
     <button role="tab" data-tab="sightings">Sightings</button>
     <button role="tab" data-tab="stamps">Stamps</button>
+    <button role="tab" data-tab="selections">Selections</button>
     <button role="tab" data-tab="probes">Probes</button>
     <button role="tab" data-tab="clients">Clients</button>
     <button role="tab" data-tab="status">Status</button>
@@ -259,6 +260,14 @@ export const ADMIN_PAGE = `<!doctype html>
     <label>Rows <select id="stamp-limit"><option>50</option><option selected>100</option><option>500</option></select></label>
     <button class="act" id="stamp-refresh">Refresh</button></div>
   <table><thead><tr><th>When</th><th>App / tool</th><th>Client</th><th>Model</th><th>Credit</th></tr></thead><tbody id="stamp-rows"></tbody></table>
+</section>
+
+<section id="selections" hidden>
+  <p class="help">Models people chose in the provenance editor, in any app that uses it, by month (UTC). The same choice on the
+  same credit counts once a day. A choice counts even if it wasn't saved, and models that agents report themselves are
+  under Stamps. Never the user or the document.</p>
+  <div class="bar"><button class="act" id="selection-refresh">Refresh</button></div>
+  <div class="table-scroll"><table><thead><tr id="selection-head"></tr></thead><tbody id="selection-rows"></tbody></table></div>
 </section>
 
 <section id="probes" hidden>
@@ -1228,6 +1237,20 @@ async function loadStamps() {
       s.collaboration ? el('div', { class: 'muted', text: s.collaboration }) : null))));
 }
 loaders.stamps = loadStamps;
+
+// Selections
+$('#selection-refresh').addEventListener('click', () => loadSelections());
+async function loadSelections() {
+  const r = await api('/api/selections');
+  const months = r.months.slice(-12).reverse();
+  $('#selection-head').replaceChildren(...['Model', 'Chosen for', 'Total', ...months].map(text => el('th', { text })));
+  $('#selection-rows').replaceChildren(...(r.models.length ? r.models.map(m => el('tr', {},
+    el('td', {}, el('div', { text: m.label }), m.model ? el('div', { class: 'mono muted', text: m.model }) : null),
+    el('td', { text: Object.entries(m.systems).sort((a, b) => b[1] - a[1]).map(([slug, n]) => systemLabel(slug) + ' ' + n).join(', ') }),
+    el('td', { text: String(m.total) }),
+    ...months.map(month => el('td', { text: String(m.months[month] || '–') })))) : [emptyRow(3, 'No models chosen yet.')]));
+}
+loaders.selections = loadSelections;
 
 // Probes
 async function loadProbes() {

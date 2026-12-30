@@ -347,6 +347,25 @@ export function applyEdit(table: Table, provenance: Provenance | null | undefine
   return { provenance: next, changed: JSON.stringify(next) !== JSON.stringify(before), unmatched };
 }
 
+/** One model a person chose in the editor: the system it was chosen for, its models.dev id if any, and its label. */
+export interface Selection { system: string; model: string | null; label: string }
+
+/**
+ * The models an edit put on agent rows that didn't have them. Moving a row to another client of its family
+ * ("Claude" to "Claude Code") with the same model chooses no model.
+ */
+export function selectedModels(table: Table, before: Provenance | null | undefined, after: Provenance): Selection[] {
+  const read = (p: Provenance | null | undefined) => (isObject(p) && Array.isArray(p.contributors) ? p.contributors as Contributor[] : [])
+    .flatMap(c => {
+      const { kind, system, model } = resolve(table, c);
+      const label = model.pickerLabel ?? model.name ?? model.written;
+      return kind === 'generative' && system.slug && label
+        ? [{ key: `${familyRoot(table, system.slug)}|${model.id ?? N(label)}`, system: system.slug, model: model.id, label }] : [];
+    });
+  const had = new Set(read(before).map(x => x.key));
+  return read(after).filter(x => !had.has(x.key)).map(({ key: _key, ...selection }) => selection);
+}
+
 /** The part a provenance gives you: a mode naming a person is yours only when that person is you. */
 export function partOf(table: Table, provenance: Provenance | null | undefined, you: string | null | undefined): Part | '' {
   const p: Provenance = isObject(provenance) ? provenance : {};

@@ -183,6 +183,8 @@ const MIGRATIONS: string[] = [
      ORDER BY COALESCE(record->>'undoneAt', record->>'recordedAt') DESC, key LIMIT 1
      ON CONFLICT (key) DO NOTHING;
    DELETE FROM model_retirements WHERE key IN ('local:spark 2.0', 'local:muse spark 2.0');`,
+  `CREATE TABLE selections (day date NOT NULL, system text NOT NULL, label text NOT NULL, model text, count integer NOT NULL,
+     PRIMARY KEY (day, system, label));`,
 ];
 
 /** Check-in events kept for pairing probes; older ones are pruned. */
@@ -306,6 +308,19 @@ export class Store {
 
   async recordStamp(record: StampRecord) {
     await this.db.query('INSERT INTO stamps (captured_at, app, record) VALUES ($1, $2, $3)', [record.capturedAt, record.app, JSON.stringify(record)]);
+  }
+
+  /** Add one to the day's total for a model chosen in the editor. Totals only: never who chose it, or for what. */
+  async countSelection(day: string, s: { system: string; model: string | null; label: string }) {
+    await this.db.query(`INSERT INTO selections (day, system, label, model, count) VALUES ($1, $2, $3, $4, 1)
+      ON CONFLICT (day, system, label) DO UPDATE SET count = selections.count + 1, model = EXCLUDED.model`, [day, s.system, s.label, s.model]);
+  }
+
+  /** Selections by month (YYYY-MM), system and model. */
+  async listSelections() {
+    return (await this.db.query<{ month: string; system: string; label: string; model: string | null; count: number }>(
+      `SELECT to_char(day, 'YYYY-MM') AS month, system, label, model, SUM(count)::integer AS count FROM selections
+       GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3`)).rows;
   }
 
   async listStamps(limit = 100, app?: string): Promise<StampRecord[]> {

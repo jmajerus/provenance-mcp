@@ -266,8 +266,8 @@ POST /api/credit
 `POST /api/edit` applies what a person changes on a document's provenance and
 returns the editor's view of the result. Apps call it to show the editor (no
 `fields`), to preview an edit, and on Save; the preview and the saved result
-come from the same call, so they can't differ. It stores nothing: the app
-stores the returned provenance under its own policy. The rules are
+come from the same call, so they can't differ. It stores nothing about the
+document: the app stores the returned provenance under its own policy. The rules are
 `src/rules/edit.ts`.
 
 ```
@@ -398,6 +398,26 @@ credited as you; `storage-key` names its "use last" memory.
 root), the model, reasoning, switch and family member set on each row, in
 this browser. A row whose fields are blank, and agree with that memory, gets a
 button that fills them. Nothing is filled until it's clicked.
+
+### Selections
+
+The service counts the models people choose in the editor, for the admin page's
+**Selections** tab and `GET /api/selections`. Every app's editor goes through
+`/api/edit`, so apps do nothing for this.
+
+- **What counts:** a model that the edited credit has and the credit before it
+  didn't. Moving a row within its family with the same model, or saving
+  unchanged, doesn't count. Nor does a refused edit.
+- **Once a day:** previews and the save repeat the same edit, so the same
+  choice on the same credit counts once a day (UTC). Two documents with the
+  same credit, changed the same way on one day, count as one. The service
+  remembers this in memory, so a restart can count a choice again.
+- **What it isn't:** usage. A choice that is never saved counts, and models
+  that agents report through `/api/stamp` don't. What becomes of a document is
+  its app's business, so nothing here follows saves or deletes.
+- **What is stored:** a total per day, system and model. Never the user, the
+  document or the app. A count that can't be stored is logged and the edit goes
+  through.
 
 ### Families
 
@@ -1021,6 +1041,7 @@ census makes a sync due at once.
 | 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 | 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
+| 2026-12-29 | Model choices are counted where they are made, in the editor. Tracking usage through saves, edits and deletes was rejected: that belongs to the app that holds the document. (John) |
 
 ## Open questions
 
