@@ -48,7 +48,7 @@ Where this document and those differ, this document wins.
 | Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
-| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/edit` (apps that let a person edit provenance), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28) |
+| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/edit` (apps that let a person edit provenance), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28), except iasp-build's fallback (2026-12-29) |
 | Stamp policy and audit | each write server | What earns credit and which write domains exist. The app's own audit table, if it keeps one, is its system of record |
 | Nothing | read-only apps and servers behind the managed portal | They don't stamp, and they don't call the service |
 
@@ -929,8 +929,12 @@ disagrees with a fixture, the fixture wins, and the prose gets fixed.
 | `stamp.json` | client identity from frames, Claude-family rule, unidentified contributor, `creditWorthy` gating | no (JS only) |
 
 The service's TypeScript rules run every file in `npm test`. The fixtures
-are the specification of the rules. iasp-build no longer ports them: builds
-call `/api/credit` (John, 2026-11-28), so there is one implementation.
+are the specification of the rules. iasp-build's builds call `/api/credit`
+first. It also keeps a Python port of the rules and a saved match table, because
+it is published on PyPI for people who don't run this service (John,
+2026-12-29). A build uses them when the service gives no usable answer, when
+`PROVENANCE_BASE=off`, or when a project pins its own table. iasp-build runs its
+own copy of these fixtures against the port.
 
 Fixture set 1 (2026-11-27) has every file except `stamp.json`. That file, and
 the Claude-family collapse and reasoning suffixes in credit lines, wait on
@@ -1042,6 +1046,7 @@ census makes a sync due at once.
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 | 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
 | 2026-12-29 | Model choices are counted where they are made, in the editor. Tracking usage through saves, edits and deletes was rejected: that belongs to the app that holds the document. (John) |
+| 2026-12-29 | iasp-build keeps its Python port and a saved match table as a fallback, for people who install it without this service. Builds still ask `/api/credit` first. Supersedes the iasp-build part of "No copies" (2026-11-28). (John) |
 
 ## Open questions
 
