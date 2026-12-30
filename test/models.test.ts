@@ -10,7 +10,7 @@ import { Follower } from '../src/follow.js';
 import { ModelSync, readCatalog, readLimited } from '../src/models.js';
 import { createApp } from '../src/server.js';
 import { pgliteDb } from '../src/db.js';
-import { Store } from '../src/store.js';
+import { Store, type OverlayInput } from '../src/store.js';
 import { Table, type MatchTable } from '../src/rules/table.js';
 import { resolve } from '../src/rules/resolve.js';
 
@@ -37,8 +37,8 @@ before(async () => {
 after(() => fake.close());
 const serve = (catalog: unknown) => { answer = { status: 200, body: JSON.stringify(catalog) }; };
 
-const entry = (label: string, model: string | null, systems: string[]) => ({ label, model, local: !model, systems, note: null });
-async function setup(extra: ReturnType<typeof entry>[] = [], curated: Record<string, string[]> = {}) {
+const entry = (label: string, model: string | null, systems: string[]): OverlayInput => ({ label, model, local: !model, systems, note: null });
+async function setup(extra: OverlayInput[] = [], curated: Record<string, string[]> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'models-'));
   const baseTablePath = join(dir, 'base.json');
   const runtimeTablePath = join(dir, 'runtime.json');
@@ -139,6 +139,95 @@ test('a hand-added local model gets its id once models.dev lists it, and other n
   assert.deepEqual([upgraded?.model, upgraded?.local, upgraded?.systems], ['anthropic/claude-opus-9', false, ['cursor']]);
   assert.equal((await find('GPT-9'))?.model, 'openai/gpt-6-sol');
   assert.deepEqual((await sync.attention()).map(a => [a.kind, a.model]), [['clash', 'openai/gpt-9']]);
+});
+
+test('a local model is linked when models.dev writes its name differently, and names of one model together', async () => {
+  const spark = (label: string, localModel: string) => ({ ...entry(label, null, ['muse']), localModel });
+  const { store, sync, table, find } = await setup([entry('Claude 9 Highspeed', null, ['cursor']), spark('Nova 2.0', 'nova-2.0'),
+    spark('Big Nova 2.0', 'nova-2.0'), spark('Nova 3', 'other-3'), entry('GPT-9 Pro', null, [])]);
+  const catalog = upstream();
+  catalog.anthropic.models['claude-9-highspeed'] = chat('Claude-9-HighSpeed');
+  catalog.openai.models['nova-2.0'] = chat('Big Nova 2.0');
+  catalog.openai.models['nova-3'] = chat('Nova 3');
+  catalog.openai.models['gpt-9'] = chat('GPT-9');
+  serve(catalog);
+  const revision = await store.overlayRevision();
+  await sync.sync();
+  const linked = async (label: string) => { const e = await find(label); return [e?.model, e?.local, e?.localModel]; };
+  assert.deepEqual(await linked('Claude 9 Highspeed'), ['anthropic/claude-9-highspeed', false, undefined]);
+  assert.deepEqual(await linked('Nova 2.0'), ['openai/nova-2.0', false, undefined]);
+  assert.deepEqual(await linked('Big Nova 2.0'), ['openai/nova-2.0', false, undefined]);
+  assert.deepEqual(await linked('Nova 3'), [null, true, 'other-3'], 'another local id is left for a person');
+  assert.deepEqual(await linked('GPT-9 Pro'), [null, true, undefined]);
+  assert.equal(await find('Claude-9-HighSpeed'), undefined, 'no second entry');
+  assert.ok(await find('GPT-9'));
+  for (const model of ['Nova 2.0', 'Big Nova 2.0']) assert.equal(resolve(table(), { name: 'Muse', model }).model.id, 'openai/nova-2.0');
+  assert.ok(!table().t.overlay.some(o => o.model && o.localModel), 'a linked entry serves no local id');
+  const [clash, ...rest] = await sync.attention();
+  assert.deepEqual([clash.kind, clash.model, rest.length], ['clash', 'openai/nova-3', 0]);
+  assert.match(clash.detail, /your entry “Nova 3”/);
+  await sync.sync();
+  assert.equal(await store.overlayRevision(), revision + 1, 'a second sync links nothing');
+});
+
+test('a retired local model is not linked, under its name or its local id', async () => {
+  const { store, sync, table, find } = await setup([{ ...entry('Nova 2.0', null, []), localModel: 'nova-2.0' }]);
+  await store.retireModel((await find('Nova 2.0'))!.id, { effectiveOn: null, note: null }, id => table().modelsById.get(id));
+  const catalog = upstream();
+  catalog.openai.models['nova-2.0'] = chat('Big Nova 2.0');
+  serve(catalog);
+  await sync.sync();
+  assert.equal((await find('Nova 2.0'))?.model, null);
+  assert.equal(await find('Big Nova 2.0'), undefined);
+  assert.deepEqual((await sync.attention()).map(a => a.kind), ['clash']);
+});
+
+test('a local model that only others list is pointed out once, and never linked', async () => {
+  const { store, sync, find } = await setup([entry('Composer 9', null, ['cursor']), entry('Unlisted 1', null, []),
+    entry('Claude Opus 5 Fast', null, [])]);
+  const catalog = upstream();
+  catalog.cursor = { models: { 'composer-9': chat('Composer-9') } };
+  for (const reseller of ['r1', 'r2']) catalog[reseller] = { models: {
+    fast: chat('Claude Opus 5 Fast', { canonical_model_id: 'anthropic/claude-opus-5' }), gone: chat('Other', { canonical_model_id: 'x/y' }) } };
+  serve(catalog);
+  await sync.sync();
+  const notices = (await sync.attention()).filter(a => a.kind === 'match');
+  assert.deepEqual(notices.map(a => [a.label, a.model]), [['Composer 9', 'cursor/composer-9'], ['Claude Opus 5 Fast', 'anthropic/claude-opus-5']]);
+  assert.match(notices[0].detail, /cursor lists this name/);
+  assert.match(notices[1].detail, /2 providers list this name as the model shown, which you have as “Claude Opus 5”/);
+  assert.equal((await find('Composer 9'))?.model, null);
+  await store.dismissModelNotice(notices[1].key);
+  catalog.r3 = catalog.r2;
+  serve(catalog);
+  await sync.sync();
+  assert.deepEqual((await sync.attention()).filter(a => a.kind === 'match').map(a => a.label), ['Composer 9'], 'more resellers don’t bring it back');
+});
+
+test('an id that gets another name is pointed out until it has the old name or the label follows', async () => {
+  const { store, sync, find } = await setup([entry('Sol 6', 'openai/gpt-6-sol', []), entry('Opus 5', 'anthropic/claude-opus-5', [])]);
+  await store.deleteOverlay((await find('Claude Opus 5'))!.id);
+  const renamed = async () => (await sync.attention()).filter(a => a.kind === 'renamed').map(a => [a.label, a.model, a.detail]);
+  const rename = async (name: string) => {
+    const catalog = upstream();
+    catalog.openai.models['gpt-6-luna'] = chat(name);
+    serve(catalog);
+    assert.equal((await sync.sync()).lastError, null);
+  };
+  await rename('GPT-6 Luna (latest)');
+  assert.deepEqual(await renamed(), [], 'a short label, a second name and a “latest” mark are not changes');
+  await rename('GPT-6 Luna Max');
+  await rename('GPT-6 Luna Max');
+  const [notice, ...rest] = await renamed();
+  assert.deepEqual([notice[0], notice[1], rest.length], ['GPT-6 Luna', 'openai/gpt-6-luna', 0]);
+  assert.match(String(notice[2]), /now calls this ID “GPT-6 Luna Max”, before “GPT-6 Luna/);
+  await rename('GPT-6 Luna');
+  assert.deepEqual(await renamed(), []);
+  await rename('GPT-7 Luna');
+  await store.setValue('models.status', { ...await sync.status(), renamed: undefined });
+  assert.equal((await renamed()).length, 1, 'another version number shows without a recorded change');
+  const luna = (await find('GPT-6 Luna'))!;
+  await store.saveOverlay({ ...luna, label: 'GPT 7 Luna' }, luna.id);
+  assert.deepEqual(await renamed(), []);
 });
 
 test('a failed or implausible download changes nothing, and can be accepted by hand', async () => {

@@ -35,8 +35,10 @@ export interface ModelSyncStatus {
   added: { label: string; model: string; at: string }[];
   /** Companies first seen by a sync, until someone dismisses them. */
   newLabs: { id: string; at: string }[];
-  /** New models left out because another entry already uses their name. */
-  clashes: { model: string; label: string }[];
+  /** New models left out because another entry (`entry`) already uses their name. */
+  clashes: { model: string; label: string; entry?: string }[];
+  /** Catalog models whose models.dev id got another name, with the name it had, until it changes back. */
+  renamed?: { model: string; from: string }[];
 }
 export const NO_SYNC: ModelSyncStatus = { lastAttempt: null, lastSuccess: null, lastError: null, added: [], newLabs: [], clashes: [] };
 
@@ -53,6 +55,15 @@ export interface ModelSyncPlan {
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const labOf = (id: string | null | undefined) => (id && id.indexOf('/') > 0 ? id.slice(0, id.indexOf('/')) : null);
+/** The id without its provider. */
+const bareId = (id: string) => id.slice(id.indexOf('/') + 1).toLowerCase();
+/**
+ * A name without spaces and hyphens, to recognize a hand-added model that models.dev writes differently
+ * ("GLM 5.3 Highspeed", "GLM-5.3-Highspeed"). Only the sync uses it: credits are matched with N.
+ */
+const loose = (name: string) => N(name).replace(/ \(latest\)$/, '').replace(/[ -]/g, '');
+/** The numbers in a name. They tell versions apart, where other words may be left out of a label on purpose. */
+const numbers = (name: string) => (name.match(/\d+(?:\.\d+)*/g) ?? []).sort().join(' ');
 const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** Changes when a deploy brings another census or other models.dev rows, which makes the stored copy due again. */
 export const baseKey = (base: Pick<MatchTable, 'makers' | 'models'>) =>
@@ -123,7 +134,12 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   const providers = new Set(models.map(m => m.provider));
   models.push(...keptRows(models, previous, base, state.entries).map(row => ({ ...row, delisted: row.delisted ?? at.slice(0, 10) })));
 
-  const byLabel = new Map(state.entries.map(e => [N(e.label), e]));
+  const byName = new Map<string, OverlayEntry[]>();
+  const nameEntry = (e: OverlayEntry) => byName.set(loose(e.label), [...(byName.get(loose(e.label)) ?? []), e]);
+  state.entries.forEach(nameEntry);
+  // Someone added the model by hand before models.dev listed it.
+  const linked = new Set<number>();
+  const linkable = (e: OverlayEntry) => e.local && !e.model && !linked.has(e.id) && !state.retirements.has(modelKey(e));
   const declined = new Set(state.declined);
   const additions: OverlayInput[] = [];
   const upgrades: ModelSyncPlan['upgrades'] = [];
@@ -131,22 +147,35 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   const added: ModelSyncStatus['added'] = [];
   for (const { id, name, maker } of candidates) {
     if (used.has(id.toLowerCase()) || declined.has(id.toLowerCase())) continue;
-    const same = byLabel.get(N(name));
-    if (same) {
-      // Someone added the model by hand before models.dev listed it.
-      if (same.local && !same.localModel && !state.retirements.has(modelKey(same)) && !upgrades.some(u => u.id === same.id)) {
-        upgrades.push({ id: same.id, model: id });
-        added.push({ label: same.label, model: id, at });
-      } else clashes.push({ model: id, label: name });
+    // Entries that share a local id are names of one model, so they are linked together. An entry that has the
+    // name but another local id is left for a person.
+    const named = byName.get(loose(name)) ?? [];
+    const sameId = (e: OverlayEntry) => e.localModel?.toLowerCase() === bareId(id);
+    const same = [...named, ...state.entries.filter(e => !e.model && sameId(e) && !named.includes(e))];
+    if (same.length) {
+      const blocker = same.find(e => !linkable(e) || (e.localModel && !sameId(e)));
+      if (blocker) clashes.push({ model: id, label: name, entry: blocker.label });
+      else for (const e of same) {
+        linked.add(e.id);
+        upgrades.push({ id: e.id, model: id });
+        added.push({ label: e.label, model: id, at });
+      }
       continue;
     }
     const entry = { id: -1, label: name, model: id, local: false, updatedAt: at, note: null,
       systems: ownSystems(maker, systems, base.crosswalk ?? [], state.curated) };
     const { id: _id, updatedAt: _updatedAt, ...input } = entry;
-    byLabel.set(N(name), entry);
+    nameEntry(entry);
     additions.push(input);
     added.push({ label: name, model: id, at });
   }
+
+  const before = new Map(previous.map(m => [m.id.toLowerCase(), m.name]));
+  const noted = new Map((state.status.renamed ?? []).map(r => [r.model.toLowerCase(), r.from]));
+  const renamed = models.filter(m => used.has(m.id.toLowerCase())).flatMap(m => {
+    const from = noted.get(m.id.toLowerCase()) ?? before.get(m.id.toLowerCase());
+    return from && loose(from) !== loose(m.name) ? [{ model: m.id, from }] : [];
+  });
 
   // A company is new when it has its own models.dev list or is a known vendor, so one-off fine-tuners stay out.
   // Its rows may name no lab at all. Most rows of a reseller's list do name one, which keeps new resellers out.
@@ -166,7 +195,7 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   return {
     snapshot: { fetchedAt: at, base: baseKey(base), models },
     additions, upgrades,
-    status: { lastAttempt: at, lastSuccess: at, lastError: null, clashes, added: [...added, ...state.status.added].slice(0, 50),
+    status: { lastAttempt: at, lastSuccess: at, lastError: null, clashes, renamed, added: [...added, ...state.status.added].slice(0, 50),
       newLabs: [...state.status.newLabs.filter(l => !makers.has(l.id)), ...newLabs] },
   };
 }
@@ -197,7 +226,52 @@ export function currentModels(base: MatchTable, synced: ModelSnapshot | null, en
     source: date >= committed ? { snapshot: date, syncedAt: synced.fetchedAt, followed: true } : base.sources.modelsDev };
 }
 
-export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer' | 'clash'; label: string; detail: string; model?: string }
+export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer' | 'clash' | 'match' | 'renamed'; label: string; detail: string; model?: string }
+
+/**
+ * Local entries whose name or local id models.dev has only in rows the sync can't link, such as resellers' copies
+ * or a company outside the census. One notice for each entry, however many rows there are.
+ */
+function uncertainMatches(state: ModelSyncState, live: readonly OverlayEntry[], models: readonly TableModel[]): Attention[] {
+  const reported = new Set(state.status.clashes.flatMap(c => c.entry ? [N(c.entry)] : []));
+  const declined = new Set(state.declined);
+  const local = live.filter(e => e.local && !e.model && !reported.has(N(e.label)));
+  if (!local.length) return [];
+  const listing = models.filter(m => !m.delisted && !declined.has(m.id.toLowerCase()) && !declined.has((m.canonical ?? '').toLowerCase()))
+    .map(row => ({ row, name: loose(row.name), id: bareId(row.id) }));
+  return local.flatMap((e): Attention[] => {
+    const name = loose(e.label);
+    const found = listing.filter(m => m.name === name || m.id === e.localModel?.toLowerCase()).map(m => m.row);
+    if (!found.length) return [];
+    const counts = new Map<string, number>();
+    for (const m of found) counts.set(m.canonical ?? m.id, (counts.get(m.canonical ?? m.id) ?? 0) + 1);
+    const [likely] = [...counts].sort((a, b) => b[1] - a[1] || byCode(a[0], b[0]))[0];
+    const listed = live.find(other => other.model?.toLowerCase() === likely.toLowerCase());
+    const providers = new Set(found.map(m => m.provider)).size;
+    return [{ key: `match:${modelKey(e)}`, kind: 'match', label: e.label, model: likely,
+      detail: `Your local entry may now be on models.dev: ${providers === 1 ? `${found[0].provider} lists` : `${providers} providers list`} `
+        + `this name${counts.size > 1 ? ', most often' : ''} as the model shown${listed ? `, which you have as “${listed.label}”` : ''}. `
+        + 'Nothing was linked.' }];
+  });
+}
+
+/** Models whose id models.dev now gives another name. A maker may have moved the id to a newer version. */
+function renamedModels(state: ModelSyncState, live: readonly OverlayEntry[], rows: ReadonlyMap<string, TableModel>): Attention[] {
+  const noted = new Map((state.status.renamed ?? []).map(r => [r.model.toLowerCase(), r.from]));
+  const labels = new Map<string, string[]>();
+  for (const e of live) if (e.model) labels.set(e.model.toLowerCase(), [...(labels.get(e.model.toLowerCase()) ?? []), e.label]);
+  return [...labels].flatMap(([id, names]): Attention[] => {
+    const row = rows.get(id);
+    if (!row || names.some(label => loose(label) === loose(row.name))) return [];
+    // A label may be shorter than the name on purpose ("Codex 5.3"). Other numbers mean another version, which
+    // also catches a change made before changes were recorded.
+    const from = noted.get(id);
+    if (from === undefined && names.some(label => numbers(label) === numbers(row.name))) return [];
+    return [{ key: `renamed:${row.id}:${loose(row.name)}`, kind: 'renamed', label: names[0], model: row.id,
+      detail: `models.dev now calls this ID “${row.name}”${from ? `, before “${from}”` : ''}. If it is another version, credits for `
+        + `“${names[0]}” now point to it.` }];
+  });
+}
 
 /** What a person should look at. Dismissed keys are left out; a model that is listed again and dropped again gets a new key. */
 export function attention(state: ModelSyncState, models: readonly TableModel[], systems: readonly TableSystem[], dismissed: readonly string[]): Attention[] {
@@ -211,8 +285,9 @@ export function attention(state: ModelSyncState, models: readonly TableModel[], 
   }
   for (const { id } of state.status.newLabs) items.push({ key: `company:${id}`, kind: 'company', label: id,
     detail: 'First seen on models.dev. To credit it as a maker, add it to data/makers.json and deploy.' });
-  for (const { model, label } of state.status.clashes) items.push({ key: `clash:${model}`, kind: 'clash', label, model,
-    detail: 'New on models.dev, but another catalog entry already uses this name.' });
+  for (const { model, label, entry } of state.status.clashes) items.push({ key: `clash:${model}`, kind: 'clash', label, model,
+    detail: `New on models.dev, but ${entry ? `your entry “${entry}”` : 'another catalog entry'} already uses this name.` });
+  items.push(...uncertainMatches(state, live, models), ...renamedModels(state, live, rows));
   const lists = new Map<string, TableSystem[]>();
   for (const system of systems) {
     const catalog = PRODUCT_CATALOGS[system.slug];

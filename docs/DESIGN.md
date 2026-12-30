@@ -989,7 +989,10 @@ census makes a sync due at once.
   The entry is offered in the company's active systems, found through
   `crosswalk`, except systems with a curated list.
 - **Local entries:** one added by hand before models.dev listed the model gets
-  its id when the names match. Any other name clash is reported.
+  its id when the names match, ignoring capitals, spaces and hyphens, or when its
+  `localModel` is the id without the provider. Entries that share a `localModel`
+  are linked together. Each keeps its label. Any other name clash is reported.
+  This looser comparison is the sync's own: credits still match names with `N`.
 - **Kept:** a census company's row, or any row a catalog entry uses, stays after
   models.dev drops it, marked `delisted` with the date. Being dropped is not
   proof of retirement and carries no date, so retiring stays a person's decision.
@@ -1003,6 +1006,12 @@ census makes a sync due at once.
   or one that is already a vendor in `generative-systems`, is flagged. When its
   rows name no lab, a newly listed provider counts as a company if most of its
   rows are like that. A reseller's rows mostly name the labs they came from.
+  Two more notices never change the entry themselves:
+  - a local entry whose name is listed only by a reseller or a company outside
+    the census (one notice for each entry);
+  - an id that models.dev has given another name, which can mean its maker moved
+    it to a newer version. A label that is only shorter than the name is not
+    reported, unless a sync saw the name change.
 
 ## Out of scope here
 
