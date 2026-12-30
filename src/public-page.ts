@@ -52,7 +52,7 @@ function sourceLines(sources: Record<string, unknown>): [string, string][] {
   const census = obj(sources.makerCensus);
   const overlay = obj(sources.overlay);
   const lines: [string, string][] = [];
-  if (typeof models.snapshot === 'string') lines.push(['models.dev snapshot', models.snapshot]);
+  if (typeof models.snapshot === 'string') lines.push([models.followed ? 'models.dev, last synced' : 'models.dev snapshot', models.snapshot]);
   if (typeof census.asOf === 'string') lines.push(['Originator census', census.asOf]);
   if (typeof systems.version === 'number') lines.push(['generative-systems', `version ${systems.version}`]);
   if (typeof overlay.revision === 'number') lines.push(['Model overlay', `revision ${overlay.revision}`]);
@@ -76,22 +76,41 @@ function offersByLabel(table: Table): Map<string, string[]> {
   return offers;
 }
 
-function makerOfAlias(table: Table, alias: ModelAlias): string | null {
-  if (!alias.model) return null;
-  const row = table.modelsById.get(alias.model.toLowerCase());
-  if (!row || !table.makers.has(row.provider)) return null;
-  return table.makers.get(row.provider) ?? row.provider;
+/** Who made a model: its models.dev maker or, for a local entry, the company whose systems offer it. */
+function makerOfAlias(table: Table, alias: ModelAlias): { id: string; label: string } | null {
+  if (alias.model) {
+    const id = table.makerOf(table.modelsById.get(alias.model.toLowerCase()));
+    return id ? { id, label: table.makers.get(id) ?? id } : null;
+  }
+  const slugs = table.t.overlay.filter(e => N(e.label) === N(alias.label)).flatMap(e => e.systems ?? []);
+  const providers = new Set(slugs.flatMap(slug => table.systemsBySlug.get(slug)?.provider ?? []));
+  if (providers.size !== 1) return null;
+  const [provider] = providers;
+  const id = table.makerForProvider(provider);
+  return id ? { id, label: table.makers.get(id) ?? id } : { id: provider, label: table.providerLabels.get(provider) ?? provider };
 }
 
-/** Makers in census order with each one's newest release first. Models without a known maker or date come last. */
+/**
+ * Makers in census order, then other companies, each with its newest release first. A local entry has no
+ * release date: it sits with the model it is a variant of ("GLM 5.2 Highspeed" with "GLM 5.2"), and otherwise
+ * leads its maker, since it is there because models.dev doesn't have it yet.
+ */
 function newestFirst(table: Table, aliases: readonly ModelAlias[]): ModelAlias[] {
   const makers = [...table.makers.keys()];
   const keyed = aliases.map(alias => {
-    const row = alias.model ? table.modelsById.get(alias.model.toLowerCase()) : undefined;
-    const maker = row ? makers.indexOf(row.provider) : -1;
-    return { alias, maker: maker < 0 ? makers.length : maker, released: row?.released ?? '' };
+    const maker = makerOfAlias(table, alias)?.id ?? null;
+    const rank = maker === null ? makers.length + 1 : makers.includes(maker) ? makers.indexOf(maker) : makers.length;
+    return { alias, maker, rank, released: alias.model ? table.modelsById.get(alias.model.toLowerCase())?.released ?? '' : '' };
   });
-  return keyed.sort((a, b) => a.maker - b.maker || (a.released === b.released ? 0 : a.released < b.released ? 1 : -1))
+  const dated = keyed.filter(k => k.released);
+  for (const k of keyed) {
+    if (!k.alias.local) continue;
+    const name = N(k.alias.label);
+    const kin = dated.filter(d => d.maker === k.maker && (N(d.alias.label).startsWith(`${name} `) || name.startsWith(`${N(d.alias.label)} `)))
+      .sort((a, b) => b.alias.label.length - a.alias.label.length)[0];
+    k.released = kin?.released ?? (k.alias.retirement ? '' : '9999');
+  }
+  return keyed.sort((a, b) => a.rank - b.rank || (a.released === b.released ? 0 : a.released < b.released ? 1 : -1))
     .map(k => k.alias);
 }
 
@@ -125,6 +144,7 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
       || offered.some(name => N(name).includes(needle));
   });
   const systemLabel = (slug: string) => table.systemsBySlug.get(slug)?.label ?? slug;
+  const deprecated = (alias: ModelAlias) => !!alias.model && table.modelsById.get(alias.model.toLowerCase())?.status === 'deprecated';
   const modelRows = shown.map(alias => {
     const offered = offers.get(N(alias.label)) ?? [];
     const maker = makerOfAlias(table, alias);
@@ -132,9 +152,9 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
     const when = alias.retirement?.effectiveOn ?? alias.retirement?.recordedAt?.slice(0, 10) ?? '';
     return `<tr>
       <td><strong>${esc(alias.label)}</strong>${alias.local ? ' <span class="badge">Local</span>' : ''}</td>
-      <td><code>${esc(id ?? '—')}</code>${maker ? `<div class="s">${esc(maker)}</div>` : ''}</td>
+      <td><code>${esc(id ?? '—')}</code>${maker ? `<div class="s">${esc(maker.label)}</div>` : ''}</td>
       <td>${offered.length ? esc(offered.join(', ')) : '<span class="s">Credit alias only</span>'}</td>
-      <td>${alias.retirement ? `<span class="badge warning">Retired${when ? ` ${esc(when)}` : ''}</span>` : '<span class="badge up">Current</span>'}</td>
+      <td>${alias.retirement ? `<span class="badge warning">Retired${when ? ` ${esc(when)}` : ''}</span>` : deprecated(alias) ? '<span class="badge warning">Deprecated</span>' : '<span class="badge up">Current</span>'}</td>
     </tr>`;
   }).join('');
   const systemRows = table.t.systems.map(system => {

@@ -310,6 +310,12 @@ export const ADMIN_PAGE = `<!doctype html>
   <dl id="follow"></dl>
   <div class="bar"><button class="act" id="follow-tick">Follow now</button>
     <button class="act danger" id="follow-resolve" hidden>Accept held change</button></div>
+  <h2>Syncing models.dev</h2>
+  <dl id="model-sync"></dl>
+  <div class="bar"><button class="act" id="model-sync-now">Sync now</button>
+    <button class="act danger" id="model-sync-force" hidden>Accept this download anyway</button></div>
+  <h3>Needs a decision</h3>
+  <table><thead><tr><th>Name</th><th>Model</th><th>What changed</th><th>Actions</th></tr></thead><tbody id="model-attention"></tbody></table>
   <h2>Systems</h2>
   <table><thead><tr><th>Slug</th><th>Label</th><th>Provider</th><th>Collections</th><th>Status</th></tr></thead><tbody id="system-rows"></tbody></table>
   <h2>Credit templates <span class="muted">(read-only; change data/credit.json and deploy)</span></h2>
@@ -1460,8 +1466,46 @@ $('#follow-resolve').addEventListener('click', async () => {
     await loadStatus();
   } catch (err) { toast(err.message, true); }
 });
+function renderModelSync(s) {
+  const added = (s.added || []).slice(0, 10).map(a => a.label + ' (' + new Date(a.at).toLocaleDateString() + ')').join(', ');
+  const rows = [['Last synced', when(s.lastSuccess) || 'never'], ['Last attempt', when(s.lastAttempt) || '—'],
+    ['Last error', s.lastError || 'none'], ['Recently added', added || 'none']];
+  $('#model-sync').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+  $('#model-sync-force').hidden = !/Nothing was changed/.test(s.lastError || '');
+  renderAttention(s.attention || []);
+}
+function renderAttention(items) {
+  const rows = items.map(item => el('tr', {}, el('td', { text: item.label }), el('td', { class: 'mono', text: item.model || '' }),
+    el('td', { text: item.detail }), el('td', {}, el('div', { class: 'bar' },
+      ...(item.kind === 'delisted' ? [el('button', { class: 'act', text: 'Find in Models', 'aria-label': 'Find ' + item.label + ' in Models', onclick: async () => {
+        $('#overlay-search').value = item.label;
+        if (await openTab('models')) $('[data-view=by-model]').click();
+      } })] : []),
+      el('button', { class: 'act', text: 'Dismiss', 'aria-label': 'Dismiss ' + item.label, onclick: async event => {
+        event.currentTarget.disabled = true;
+        try { renderAttention((await api('/api/models/dismiss', { method: 'POST', body: JSON.stringify({ key: item.key }) })).attention); }
+        catch (err) { toast(err.message, true); await loadStatus(); }
+      } })))));
+  $('#model-attention').replaceChildren(...(rows.length ? rows : [emptyRow(4, 'Nothing to decide.')]));
+}
+async function syncModels(force) {
+  const buttons = [$('#model-sync-now'), $('#model-sync-force')];
+  for (const b of buttons) b.disabled = true;
+  try {
+    const s = await api('/api/models/sync', { method: 'POST', body: JSON.stringify({ force }) });
+    toast(s.lastError ? 'models.dev sync failed' : 'models.dev synced', !!s.lastError);
+    await loadStatus();
+  } catch (err) { toast(err.message, true); }
+  finally { for (const b of buttons) b.disabled = false; }
+}
+$('#model-sync-now').addEventListener('click', () => syncModels(false));
+$('#model-sync-force').addEventListener('click', () => {
+  if (confirm('Use the current models.dev list even though it looks incomplete?')) syncModels(true);
+});
 async function loadStatus() {
-  const [f, sys, tpl] = await Promise.all([api('/api/follow').catch(e => ({ lastError: e.message })), loadSystems(), api('/api/credit-templates')]);
+  const [f, sys, tpl, sync] = await Promise.all([api('/api/follow').catch(e => ({ lastError: e.message })), loadSystems(), api('/api/credit-templates'),
+    api('/api/models/sync').catch(e => ({ lastError: e.message }))]);
+  renderModelSync(sync);
   const rows = [['Cursor', (f.through ?? '—') + (f.log ? ' (log ' + f.log.slice(0, 8) + '…)' : '')], ['Last tick', when(f.lastTick) || '—'],
     ['Last error', f.lastError || 'none'], ['Hold', f.blocked ? f.blocked.code + ' at ' + f.blocked.at + ': ' + f.blocked.reason : 'none']];
   $('#follow').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));

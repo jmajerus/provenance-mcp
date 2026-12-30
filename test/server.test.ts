@@ -185,6 +185,11 @@ test('the public port serves the catalog and nothing else, whoever asks', async 
     const current = names(text);
     assert.deepEqual(current.slice(0, 2).sort(), ['Claude Opus 5.6', 'Claude Sonnet 5.6'], 'newest releases come first');
     assert.ok(current.indexOf('Claude Opus 5.5') < current.indexOf('Claude Opus 5'));
+    // Local entries stand with their company's other models, not after everything else.
+    const every = [...text.matchAll(/<td><strong>([^<]*)<\/strong>/g)].map(m => m[1]);
+    assert.ok(every.includes('Spark 2.0') && every.indexOf('Spark 2.0') < every.indexOf('Spark 1.3'), 'a local model leads its maker');
+    assert.equal(every.indexOf('GLM 5.3 Highspeed'), every.indexOf('GLM 5.3') + 1, 'a local variant follows its model');
+    assert.match(await (await fetch(`${at}/?q=composer`)).text(), /Composer 2\.5<\/strong> <span class="badge">Local<\/span><\/td>\s*<td><code>—<\/code><div class="s">Anysphere/);
     const retired = names(await (await fetch(`${at}/?models=retired`)).text());
     assert.deepEqual(retired, ['Claude Sonnet 4.5', 'Claude Sonnet 4']);
     assert.ok(retired.every(name => !current.includes(name)), 'retired models leave the current view');

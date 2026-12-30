@@ -67,7 +67,7 @@ def load_state(args):
         return json.load(resp)
 
 
-def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients=None):
+def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients=None, previous=None):
     terms = [t for t in state["terms"] if t.get("scheme") == "generative-systems"]
     if not terms:
         raise SystemExit("no generative-systems terms in state")
@@ -113,6 +113,15 @@ def build(state, models_dev, overlay, makers_doc, credit, snapshot_date, clients
                 entry.update({"family": row.get("family"), "released": row.get("release_date"),
                               "status": row.get("status")})
             models.append(entry)
+    # A maker's row outlives its listing, so older credits still resolve (as src/models.ts does for the live copy).
+    listed = {m["id"] for m in models}
+    for row in (previous or {}).get("models", []):
+        lab = (row.get("canonical") or "").partition("/")[0]
+        own = row["provider"] in maker_ids or (lab in maker_ids and lab not in models_dev)
+        if own and row["id"] not in listed:
+            kept = {k: v for k, v in row.items() if k != "retirement"}
+            models.append({**kept, "delisted": row.get("delisted") or snapshot_date})
+
     def model_key(entry):
         if entry.get("model"):
             return "id:" + entry["model"].lower()
@@ -215,10 +224,12 @@ def main():
     ap.add_argument("--state")
     ap.add_argument("--state-url", default=DEFAULT_STATE_URL)
     ap.add_argument("--out", default=str(ROOT / "tables" / "match-table.json"))
+    ap.add_argument("--previous", help="earlier match table whose dropped maker rows are kept (default: --out)")
     args = ap.parse_args()
+    previous = pathlib.Path(args.previous or args.out)
     table = build(load_state(args), load_json(args.models_dev), load_json(ROOT / "data" / "overlay.json"),
                   load_json(ROOT / "data" / "makers.json"), load_json(ROOT / "data" / "credit.json"), args.snapshot_date,
-                  load_json(ROOT / "data" / "clients.json"))
+                  load_json(ROOT / "data" / "clients.json"), load_json(previous) if previous.exists() else None)
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

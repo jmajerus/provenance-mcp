@@ -18,6 +18,7 @@ import { publicPage } from './public-page.js';
 import { VERSION, deploymentRecord } from './deployment.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
+import type { ModelSync } from './models.js';
 import { Table, type MatchTable as MatchTableData } from './rules/table.js';
 import { COLLABORATION, type Collaboration, type Provenance } from './rules/collaboration.js';
 import { reconcile, stamp } from './rules/stamp.js';
@@ -47,6 +48,8 @@ export interface AppOptions {
   limiter?: SightingLimiter;
   /** Follows generative-systems and keeps the runtime table at matchTablePath current. */
   follower?: Follower;
+  /** Keeps the models.dev copy current. */
+  modelSync?: ModelSync;
   /** The repo's data/clients.json, for its infrastructure rules and note on export. */
   clientsFilePath?: string;
   /** Test hook: JWKS for Access tokens. */
@@ -947,6 +950,22 @@ export function createApp(options: AppOptions) {
       return send(res, 200, { sightings: await store.listSightings((status as SightingStatus | null) ?? undefined) });
     }
     if (path === '/api/sightings/reclassify' && req.method === 'POST') return send(res, 200, { changed: await reclassifyAll() });
+    if (path === '/api/models/sync' || path === '/api/models/dismiss') {
+      const sync = options.modelSync;
+      if (!sync) throw new HttpError(404, 'Not syncing models.dev.');
+      if (path === '/api/models/sync' && req.method === 'GET') return send(res, 200, { ...(await sync.status()), attention: await sync.attention() });
+      if (path === '/api/models/sync' && req.method === 'POST') {
+        const body = await readJson(req) as Record<string, unknown> | null;
+        const status = await sync.sync({ force: body?.force === true });
+        return send(res, 200, { ...status, attention: await sync.attention() });
+      }
+      if (path === '/api/models/dismiss' && req.method === 'POST') {
+        const key = (await readJson(req) as Record<string, unknown> | null)?.key;
+        if (typeof key !== 'string' || !(await sync.attention()).some(item => item.key === key)) throw new HttpError(404, 'No such notice.');
+        await store.dismissModelNotice(key);
+        return send(res, 200, { attention: await sync.attention() });
+      }
+    }
     if (path === '/api/follow' && req.method === 'GET') {
       if (!options.follower) throw new HttpError(404, 'Not following generative-systems.');
       return send(res, 200, await options.follower.status());

@@ -180,8 +180,9 @@ strings already match, so equality is not a silent rule. A provider with no
 entry is unmapped: picker suggestions return null, and `modelMakerMismatch`
 does not run. A models.dev provider is not an originator just because a slug
 matches it. The builder refuses a snapshot whose date is not the census
-`asOf`, so a new snapshot cannot keep last time's companies without someone
-reading the file.
+`asOf`, so a new committed table cannot keep last time's companies without
+someone reading the file. The daily sync ("Following models.dev") keeps the
+committed census, and flags a new company for a person instead.
 
 ## `resolve`
 
@@ -947,10 +948,41 @@ provenance-mcp subscribes to terminology-mcp as `provenance-mcp`
   `GET /api/follow` shows the cursor,
   the last tick, the last error and any hold.
 
-The models.dev snapshot, with the originator census and crosswalk for that
-date, plus credit and fallback systems, is regenerated with
-`scripts/build_match_table.py` and shipped with a deploy.
+The originator census and crosswalk, credit, and the fallback models and
+systems are regenerated with `scripts/build_match_table.py` and shipped with a
+deploy.
 Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md).
+
+## Following models.dev
+
+`src/models.ts` downloads models.dev's `api.json` once a day, and on demand with
+`POST /api/models/sync`. It checks hourly whether a sync is due, so a failure is
+retried within the hour. That includes a sync that was saved but whose table
+rebuild failed. The rows are stored in the database, and the runtime table uses
+them unless the committed table is newer. Kept rows (below) that only one of the
+two has are served as well. A deploy that changes the committed rows or the
+census makes a sync due at once.
+
+- **Added automatically:** a model that a census company lists itself, isn't
+  deprecated, writes text and can use tools. That leaves out embeddings, image
+  and speech models. Names that move between models ("latest") are left out too.
+  The entry is offered in the company's active systems, found through
+  `crosswalk`, except systems with a curated list.
+- **Local entries:** one added by hand before models.dev listed the model gets
+  its id when the names match. Any other name clash is reported.
+- **Kept:** a census company's row, or any row a catalog entry uses, stays after
+  models.dev drops it, marked `delisted` with the date. Being dropped is not
+  proof of retirement and carries no date, so retiring stays a person's decision.
+- **Never added again:** a model that someone deleted, or moved an entry away from.
+- **Refused:** a download that fails, isn't a catalog, or lists fewer than half
+  as many models as before, in total or for one census company. The last good
+  copy stays. An operator can accept it anyway.
+- **For a person** (`attention`, on the admin page's Status tab): delisted
+  models, name clashes, new companies, and models that models.dev lists for a
+  product whose offers are curated. Only a company with its own models.dev list,
+  or one that is already a vendor in `generative-systems`, is flagged. When its
+  rows name no lab, a newly listed provider counts as a company if most of its
+  rows are like that. A reseller's rows mostly name the labs they came from.
 
 ## Out of scope here
 
@@ -988,6 +1020,7 @@ Details are in [handoff-from-terminology-mcp.md](handoff-from-terminology-mcp.md
 | 2026-12-05 | The editor stores a saved row as the credit line prints it, and `options.normalize` does so for every row, so an app can render stored names verbatim and match `/api/credit` (Concept Clusters' slim byline renderer). The canonical label drops the family maker name ("Claude Code (Opus 5.5)"), as stamp already wrote it. (John) |
 | 2026-12-05 | The provenance editor moves into the service (`POST /api/edit`), generalised from Concept Clusters' editor with options for what was app-specific (`modelForm`, `mixedDefault`, `suffixes`, `collapseFamilies`). Apps keep their policy, storage and document bylines. Families come from client rules' `creditAs`. (John) |
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
+| 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
 
 ## Open questions
 

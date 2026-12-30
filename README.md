@@ -29,7 +29,7 @@ applications don't stamp.
 | `GET /api/clients`, `POST /api/clients`, `PUT`/`DELETE /api/clients/{id}` | Client identification rules, in priority order, owned by the service (seeded once from data/clients.json). A body may carry `position` (0-based) to place the rule; `{moveOnly: true, position}` moves it. Edits take effect at once and reclassify sightings. |
 | `GET /api/clients/export` | The rules as a clients.json file, with the repo file's infrastructure rules, for committing back. |
 | `POST /api/clients/preview` | Evaluate a rule draft against a stored probe. Send the rule fields, `probeId`, and optional zero-based `position`. Returns the current and proposed match and the winning rule in each case. |
-| `GET /api/models?q=` | Search the models.dev snapshot (maker rows first), for the editor. |
+| `GET /api/models?q=` | Search the models.dev copy (maker rows first), for the editor. |
 | `GET /api/systems`, `GET /api/credit-templates` | Read-only views of the served table. |
 | `GET /api/health`, `GET /health` | Liveness, the software `version`, the `deployed` record (branch, commit, time), and the match table's `sources`. Open without Access. |
 | `GET /api/match-table` | The match table in schema 1, with the full credit alias catalog in `overlay`. Request `?schema=2` for explicit picker offers in `overlay` and the complete credit alias catalog in `modelAliases`. |
@@ -47,6 +47,9 @@ applications don't stamp.
 | `POST /api/sightings` | Forwarded sightings from write servers: `{name, title?, version?, userAgent?}`. |
 | `GET /api/probes` | Recent probe records, each with a `suggestion`: the paired initialize check-ins, how the client identifies today, and a draft rule. |
 | `POST /api/probes` | A probe relayed by another server for clients this service can't see directly (stdio): `{probe: ProbeRecord, transport: "stdio" \| "http", via: "<relaying server>"}`. The record is rebuilt from known fields (metadata keys only, clientInfo name/title/version, no Access assertion) and stored with `transport` and `via`; answers `201 {probe}`. |
+| `GET /api/models/sync` | How current the models.dev copy is: last sync, last error, models added lately, and `attention`, what needs a person. |
+| `POST /api/models/sync` | Sync with models.dev now. `{force: true}` accepts a download that was refused for looking incomplete. |
+| `POST /api/models/dismiss` | Hide one notice: `{key}` from `attention`. |
 | `GET /api/follow` | How far the service has followed `generative-systems`: cursor, last tick, errors, holds. |
 | `POST /api/follow/tick` | Follow now instead of waiting for the 5-minute tick. |
 | `POST /api/follow/resolve` | Accept the scheme's current state after a held change (a system slug change, a scheme deletion). |
@@ -226,6 +229,7 @@ Environment variables:
 - `PROVENANCE_MATCH_TABLE`, the committed base table;
 - `PROVENANCE_RUNTIME_TABLE`, the served-table cache, which defaults to `match-table.runtime.json` in the state folder;
 - `PROVENANCE_FOLLOW=off`, which disables following (the overlay from the database still applies);
+- `PROVENANCE_MODELS_SYNC=off`, which disables the daily models.dev sync (the last synced copy still applies);
 - `PROVENANCE_OVERLAY_SEED`, the overlay seed for first start, which defaults to data/overlay.json;
 - `PROVENANCE_LAN_HOSTS`;
 - `PROVENANCE_PUBLIC_PORT`, the port that serves only the public catalog, default `8001`; `off` closes it;
@@ -238,14 +242,35 @@ Environment variables:
 structural JSON Schema for a work's `provenance` block. The normative checks
 are `POST /api/credit`'s `errors` and the conformance fixtures.
 
+## Models
+
+The service syncs with [models.dev](https://models.dev) once a day. No rebuild
+or deploy is needed for a new model:
+
+- A new chat or code model from a company in the census joins the catalog, and
+  the pickers of that company's own active systems.
+- Names, release dates and deprecation follow models.dev. Picker labels don't
+  change.
+- A model that disappears keeps its record, so older credits still resolve. The
+  admin page's **Status** tab asks whether to retire it.
+- Lists kept by hand, such as GitHub Copilot's, are never changed. The Status
+  tab names models they may be missing, and companies seen for the first time.
+- A model you delete is not added again.
+
+If a download fails or looks incomplete, the last good copy stays and the
+service tries again within the hour.
+
 ## Match table
 
+The committed table supplies the census, crosswalk and credit templates, and
+the models until the first sync.
 Regenerate it with [scripts/build_match_table.py](scripts/build_match_table.py)
 from terminology-mcp's `/api/state`, a models.dev `api.json`,
 [data/makers.json](data/makers.json), [data/overlay.json](data/overlay.json),
 [data/credit.json](data/credit.json) and [data/clients.json](data/clients.json).
 The census `asOf` must match the snapshot date. Deprecated models keep their
-maker. A provider is left out of the census only when the rows under its id
+maker, and a maker's rows that models.dev has dropped are kept from the
+previous table. A provider is left out of the census only when the rows under its id
 are not that company's own models. Microsoft is in the census without a
 models.dev catalog: MAI models are listed under GitHub Copilot and keep
 Microsoft through their canonical id.
