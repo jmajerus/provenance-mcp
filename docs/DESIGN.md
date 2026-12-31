@@ -1007,8 +1007,10 @@ census makes a sync due at once.
   rows name no lab, a newly listed provider counts as a company if most of its
   rows are like that. A reseller's rows mostly name the labs they came from.
   Two more notices never change the entry themselves:
-  - a local entry whose name is listed only by a reseller or a company outside
-    the census (one notice for each entry);
+  - a local entry whose name or local id is listed only in rows the sync doesn't
+    link: a reseller's, those of a company outside the census, or its own
+    company's row for a model that isn't added, such as a deprecated one. There
+    is one notice for each entry, and none for a moving "latest" id;
   - an id that models.dev has given another name, which can mean its maker moved
     it to a newer version. A label that is only shorter than the name is not
     reported, unless a sync saw the name change.

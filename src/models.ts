@@ -229,15 +229,17 @@ export function currentModels(base: MatchTable, synced: ModelSnapshot | null, en
 export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer' | 'clash' | 'match' | 'renamed'; label: string; detail: string; model?: string }
 
 /**
- * Local entries whose name or local id models.dev has only in rows the sync can't link, such as resellers' copies
- * or a company outside the census. One notice for each entry, however many rows there are.
+ * Local entries whose name or local id models.dev has only in rows the sync doesn't link: resellers' copies, a
+ * company outside the census, or a maker's own row that isn't a candidate, such as a deprecated model. Names that
+ * move from one model to the next are left out. One notice for each entry, however many rows there are.
  */
 function uncertainMatches(state: ModelSyncState, live: readonly OverlayEntry[], models: readonly TableModel[]): Attention[] {
   const reported = new Set(state.status.clashes.flatMap(c => c.entry ? [N(c.entry)] : []));
   const declined = new Set(state.declined);
   const local = live.filter(e => e.local && !e.model && !reported.has(N(e.label)));
   if (!local.length) return [];
-  const listing = models.filter(m => !m.delisted && !declined.has(m.id.toLowerCase()) && !declined.has((m.canonical ?? '').toLowerCase()))
+  const listing = models.filter(m => !m.delisted && !isMovingAlias(m.id, m.name)
+    && !declined.has(m.id.toLowerCase()) && !declined.has((m.canonical ?? '').toLowerCase()))
     .map(row => ({ row, name: loose(row.name), id: bareId(row.id) }));
   return local.flatMap((e): Attention[] => {
     const name = loose(e.label);
@@ -248,7 +250,8 @@ function uncertainMatches(state: ModelSyncState, live: readonly OverlayEntry[], 
     const [likely] = [...counts].sort((a, b) => b[1] - a[1] || byCode(a[0], b[0]))[0];
     const listed = live.find(other => other.model?.toLowerCase() === likely.toLowerCase());
     const providers = new Set(found.map(m => m.provider)).size;
-    return [{ key: `match:${modelKey(e)}`, kind: 'match', label: e.label, model: likely,
+    // The entry's own id, because entries that share a local id have the same model key.
+    return [{ key: `match:${e.id}:${modelKey(e)}`, kind: 'match', label: e.label, model: likely,
       detail: `Your local entry may now be on models.dev: ${providers === 1 ? `${found[0].provider} lists` : `${providers} providers list`} `
         + `this name${counts.size > 1 ? ', most often' : ''} as the model shown${listed ? `, which you have as “${listed.label}”` : ''}. `
         + 'Nothing was linked.' }];

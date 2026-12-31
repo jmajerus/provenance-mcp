@@ -203,6 +203,32 @@ test('a local model that only others list is pointed out once, and never linked'
   assert.deepEqual((await sync.attention()).filter(a => a.kind === 'match').map(a => a.label), ['Composer 9'], 'more resellers don’t bring it back');
 });
 
+test('entries that share a local id each have their own notice, and dismissing one leaves the other', async () => {
+  const spark = (label: string): OverlayInput => ({ ...entry(label, null, []), localModel: 'spark-9' });
+  const { store, sync } = await setup([spark('Spark 9'), spark('Muse Spark 9')]);
+  const catalog = upstream();
+  catalog.r1 = { models: { 'spark-9': chat('Spark 9') } };
+  serve(catalog);
+  await sync.sync();
+  const matches = async () => (await sync.attention()).filter(a => a.kind === 'match');
+  const notices = await matches();
+  assert.deepEqual(notices.map(a => a.label), ['Spark 9', 'Muse Spark 9']);
+  await store.dismissModelNotice(notices[0].key);
+  assert.deepEqual((await matches()).map(a => a.label), ['Muse Spark 9']);
+});
+
+test('a local model its own company lists in a way the sync skips is pointed out, except as a moving “latest” id', async () => {
+  const { sync, find } = await setup([entry('GPT-9 Old', null, []), entry('GPT-9 Chat', null, []), entry('GPT-9 Large', null, [])]);
+  const catalog = upstream();
+  Object.assign(catalog.openai.models, { 'gpt-9-old': chat('GPT-9 Old', { status: 'deprecated' }),
+    'gpt-9-chat': chat('GPT-9 Chat', { tool_call: false }), 'gpt-9-large-latest': chat('GPT-9 Large (latest)') });
+  serve(catalog);
+  await sync.sync();
+  assert.deepEqual((await sync.attention()).filter(a => a.kind === 'match').map(a => [a.label, a.model]),
+    [['GPT-9 Old', 'openai/gpt-9-old'], ['GPT-9 Chat', 'openai/gpt-9-chat']]);
+  assert.equal((await find('GPT-9 Old'))?.model, null, 'only a person links it');
+});
+
 test('an id that gets another name is pointed out until it has the old name or the label follows', async () => {
   const { store, sync, find } = await setup([entry('Sol 6', 'openai/gpt-6-sol', []), entry('Opus 5', 'anthropic/claude-opus-5', [])]);
   await store.deleteOverlay((await find('Claude Opus 5'))!.id);
