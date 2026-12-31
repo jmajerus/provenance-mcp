@@ -680,7 +680,7 @@ export class Store {
           [e.label, sightingKey(e.label), e.model, JSON.stringify(e.systems), e.note, position, at]);
       }
       for (const { id, model } of result.upgrades) {
-        await tx.query('UPDATE overlay SET model = $1, local = false, updated_at = $2 WHERE id = $3', [model, at, id]);
+        await tx.query('UPDATE overlay SET model = $1, local = false, local_model = NULL, updated_at = $2 WHERE id = $3', [model, at, id]);
       }
       await setValueIn(tx, 'models.snapshot', result.snapshot);
       await setValueIn(tx, 'models.status', result.status);

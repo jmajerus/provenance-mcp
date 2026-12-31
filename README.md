@@ -256,6 +256,12 @@ or deploy is needed for a new model:
   admin page's **Status** tab asks whether to retire it.
 - Lists kept by hand, such as GitHub Copilot's, are never changed. The Status
   tab names models they may be missing, and companies seen for the first time.
+- A model you added by hand gets its models.dev ID once its company lists it, even
+  if the spaces, hyphens or capitals differ. Its label stays. If only others list
+  the name, or its company lists it as deprecated or not as a chat model, the
+  Status tab asks you.
+- When models.dev gives an ID in your catalog another name, the Status tab says so.
+  Some companies move an ID to a newer version.
 - A model you delete is not added again.
 
 If a download fails or looks incomplete, the last good copy stays and the
