@@ -31,7 +31,8 @@ const upstream = (): Record<string, { models: Record<string, Row> }> => ({
 let answer: { status: number; body: string } = { status: 200, body: '{}' };
 let fake: Server; let url: string;
 before(async () => {
-  fake = createServer((_req, res) => { res.statusCode = answer.status; res.end(answer.body); });
+  // A reused connection that idled past the server's 5 seconds, as on a busy machine, fails the next request.
+  fake = createServer((_req, res) => { res.setHeader('connection', 'close'); res.statusCode = answer.status; res.end(answer.body); });
   await new Promise<void>(r => fake.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${(fake.address() as AddressInfo).port}/`;
 });
