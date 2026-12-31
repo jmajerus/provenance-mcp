@@ -16,6 +16,7 @@ import type { Follower } from './follow.js';
 import { ADMIN_PAGE } from './admin-page.js';
 import { FAVICON } from './favicon.js';
 import { publicPage } from './public-page.js';
+import { currentBuild } from './builds.js';
 import { VERSION, deploymentRecord } from './deployment.js';
 import { N as normalise } from './rules/table.js';
 import type { OverlayInput } from './store.js';
@@ -916,8 +917,10 @@ export function createApp(options: AppOptions) {
         curated: Object.fromEntries([...curated].map(([k, v]) => [k, [...v]])),
         entries: entries.map(e => {
           const retirement = retirements.get(modelKey(e));
-          const maker = t.makerOf(e.model ? t.modelsById.get(e.model.toLowerCase()) : null);
-          return { ...e, ...(maker ? { maker } : {}), ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
+          const row = e.model ? t.modelsById.get(e.model.toLowerCase()) : null;
+          const maker = t.makerOf(row);
+          const build = retirement ? null : currentBuild(e.label, row?.name);
+          return { ...e, ...(maker ? { maker } : {}), ...(build ? { build } : {}), ...(retirement ? { retirement } : {}), offeredTo: retirement ? [] : servedSystems(e, curated, slugs) };
         }) });
     }
     if (path === '/api/offers/match' && req.method === 'POST') return matchOffers(req, res);

@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { currentBuild, splitBuild } from '../src/builds.js';
 import { Follower } from '../src/follow.js';
 import { ModelSync, readCatalog, readLimited } from '../src/models.js';
 import { createApp } from '../src/server.js';
@@ -256,6 +257,66 @@ test('an id that gets another name is pointed out until it has the old name or t
   assert.deepEqual(await renamed(), []);
 });
 
+test('a build date at the end of a name is told from a version or another number', () => {
+  for (const [name, version, build] of [['DeepSeek V4.1 Flash 1214', 'DeepSeek V4.1 Flash', '1214'], ['Qwen3 235B 2507', 'Qwen3 235B', '2507'],
+    ['GPT-4o (2024-11-20)', 'GPT-4o', '2024-11-20'], ['GPT-4o-2024-08-06', 'GPT-4o', '2024-08-06'], ['Claude Haiku 4.5 (20251001)', 'Claude Haiku 4.5', '20251001'],
+    ['Seed 2 260428', 'Seed 2', '260428'], ['Qwen 4 Max 202608', 'Qwen 4 Max', '202608']]) assert.deepEqual(splitBuild(name), { version, build });
+  for (const name of ['Devstral 2512', 'GLM-4-32B-0414-128K', 'Llama 3 8192', 'GPT-6 1000', 'Claude Opus 5.5', 'Nova 2 128K', 'Yi 1.5 34B', 'Gemini Embedding 001'])
+    assert.deepEqual(splitBuild(name), { version: name, build: null });
+  assert.equal(currentBuild('Nova 4', 'Nova 4 1214'), '1214');
+  assert.equal(currentBuild('Nova 4 1214', 'Nova 4 1214'), null, 'the label says it');
+  assert.equal(currentBuild('Nova 4', undefined), null);
+});
+
+test('several builds of a version are one entry, and a build in a hand-added label means that build only', async () => {
+  const { store, sync, find } = await setup([entry('GPT-9 Mini', null, []), entry('GPT-9 Nano 1017', null, [])]);
+  const catalog = upstream();
+  Object.assign(catalog.openai.models, { 'gpt-9-1017': chat('GPT-9 1017'), 'gpt-9-1214': chat('GPT-9 1214'),
+    'gpt-9-mini-1017': chat('GPT-9 Mini 1017'), 'gpt-9-mini-1214': chat('GPT-9 Mini 1214'), 'gpt-9-nano-1214': chat('GPT-9 Nano 1214') });
+  serve(catalog);
+  await sync.sync();
+  const of = async (label: string) => (await find(label))?.model;
+  assert.equal(await of('GPT-9'), 'openai/gpt-9-1214');
+  assert.equal(await of('GPT-9 Mini'), 'openai/gpt-9-mini-1214');
+  assert.equal(await of('GPT-9 Nano'), 'openai/gpt-9-nano-1214');
+  assert.equal(await of('GPT-9 Nano 1017'), null, 'another build is not linked to it');
+  assert.equal((await store.listOverlay()).length, 4 + 2 + 2);
+  assert.deepEqual(await sync.attention(), []);
+  // A build under a new id, and the hand-added build under its own name.
+  catalog.openai.models['gpt-9-0215'] = chat('GPT-9 0215');
+  catalog.openai.models['gpt-9-nano-1017'] = chat('GPT-9 Nano 1017');
+  serve(catalog);
+  await sync.sync();
+  assert.equal(await of('GPT-9'), 'openai/gpt-9-1214');
+  assert.equal(await of('GPT-9 Nano 1017'), 'openai/gpt-9-nano-1017');
+  assert.equal((await store.listOverlay()).length, 4 + 2 + 2);
+  assert.deepEqual(await sync.attention(), []);
+});
+
+test('an id that moves to another build is no notice for a version’s label, but is for one that names a build or a new version', async () => {
+  const { sync } = await setup([entry('GPT-9 Flash', 'openai/gpt-9-flash', []), entry('GPT-9 Pro 1017', 'openai/gpt-9-pro', [])]);
+  const catalog = upstream();
+  const name = async (build: string, version = '9') => {
+    catalog.openai.models['gpt-9-flash'] = chat(`GPT-${version} Flash ${build}`);
+    catalog.openai.models['gpt-9-pro'] = chat(`GPT-9 Pro ${build}`);
+    serve(catalog);
+    await sync.sync();
+    return (await sync.attention()).map(a => [a.kind, a.label]);
+  };
+  assert.deepEqual(await name('1017'), []);
+  assert.deepEqual(await name('1214'), [['renamed', 'GPT-9 Pro 1017']]);
+  assert.deepEqual(await name('0105', '9.1'), [['renamed', 'GPT-9 Flash'], ['renamed', 'GPT-9 Pro 1017']]);
+});
+
+test('a hand-added build is not pointed out when its version has an id', async () => {
+  const { sync } = await setup([entry('GPT-6 Sol 1017', null, []), entry('Nova 8 1017', null, []), entry('Nova 7', null, [])]);
+  const catalog = upstream();
+  catalog.r1 = { models: { a: chat('GPT-6 Sol 1017'), b: chat('Nova 8 1017'), c: chat('Nova 7 1214') } };
+  serve(catalog);
+  await sync.sync();
+  assert.deepEqual((await sync.attention()).filter(a => a.kind === 'match').map(a => [a.label, a.model]), [['Nova 8 1017', 'r1/b'], ['Nova 7', 'r1/c']]);
+});
+
 test('a failed or implausible download changes nothing, and can be accepted by hand', async () => {
   const { store, sync, find, runtimeTablePath } = await setup();
   serve(upstream());
@@ -364,6 +425,24 @@ test('a download without a length stops at the size limit', async () => {
   const split = new TextEncoder().encode('é');
   const parts = new ReadableStream<Uint8Array>({ start(c) { c.enqueue(split.slice(0, 1)); c.enqueue(split.slice(1)); c.close(); } });
   assert.equal(await readLimited(new Response(parts), 2), 'é', 'a body of exactly the limit is read whole');
+});
+
+test('the admin list and the public page show the current build beside a version', async () => {
+  const { store, follower, sync, runtimeTablePath } = await setup();
+  const server = createApp({ store, access: { lanHosts: [] }, matchTablePath: runtimeTablePath, follower, modelSync: sync });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const catalog = upstream();
+    catalog.openai.models['gpt-6-sol'] = chat('GPT-6 Sol 1214');
+    serve(catalog);
+    await sync.sync();
+    const { entries } = await (await fetch(`${at}/api/overlay`)).json() as { entries: { label: string; build?: string }[] };
+    assert.deepEqual(entries.filter(e => e.build).map(e => [e.label, e.build]), [['GPT-6 Sol', '1214']]);
+    const page = await (await fetch(`${at}/`)).text();
+    assert.match(page, /<strong>GPT-6 Sol<\/strong><div class="s">Build 1214<\/div>/);
+    assert.equal(page.match(/Build /g)?.length, 1);
+  } finally { server.close(); }
 });
 
 test('the admin API syncs, lists notices and dismisses them', async () => {

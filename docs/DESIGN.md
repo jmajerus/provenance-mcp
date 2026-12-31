@@ -1001,6 +1001,12 @@ census makes a sync due at once.
   `localModel` is the id without the provider. Entries that share a `localModel`
   are linked together. Each keeps its label. Any other name clash is reported.
   This looser comparison is the sync's own: credits still match names with `N`.
+- **Builds:** some names end in the date of a build ("DeepSeek V4.1 Flash 1214",
+  "GPT-4o (2024-11-20)"). The catalog has one entry for each version, labelled
+  without the build, so another build adds no entry and an id that moves to one
+  causes no notice. The admin list and the public page show the current build
+  beside the entry (`src/builds.ts`). A label that names a build itself means
+  that build only.
 - **Kept:** a census company's row, or any row a catalog entry uses, stays after
   models.dev drops it, marked `delisted` with the date. Being dropped is not
   proof of retirement and carries no date, so retiring stays a person's decision.
@@ -1021,7 +1027,8 @@ census makes a sync due at once.
     is one notice for each entry, and none for a moving "latest" id;
   - an id that models.dev has given another name, which can mean its maker moved
     it to a newer version. A label that is only shorter than the name is not
-    reported, unless a sync saw the name change.
+    reported, unless a sync saw the name change. A new build is not reported
+    either, unless the label names another one.
 
 ## Out of scope here
 
@@ -1062,6 +1069,7 @@ census makes a sync due at once.
 | 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
 | 2026-12-29 | Model choices are counted where they are made, in the editor. Tracking usage through saves, edits and deletes was rejected: that belongs to the app that holds the document. (John) |
 | 2026-12-29 | iasp-build keeps its Python port and a saved match table as a fallback, for people who install it without this service. Builds still ask `/api/credit` first. Supersedes the iasp-build part of "No copies" (2026-11-28). (John) |
+| 2026-12-31 | The catalog tracks versions, not builds. The current build is an annotation in the lists. (John) |
 
 ## Open questions
 

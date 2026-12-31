@@ -592,7 +592,8 @@ function renderModels() {
   const entries = modelEntries.filter(e => !!e.retirement === (modelStatus === 'retired') && includesText(q, e.label, e.model));
   const rows = entries.map(e => el('tr', { 'data-id': e.id, class: !form.hidden && form.id.value === String(e.id) ? 'selected' : '' },
     el('td', { text: e.label }),
-    el('td', {}, e.local ? pill('Local model', 'local') : el('span', { class: 'mono', text: e.model })),
+    el('td', {}, e.local ? pill('Local model', 'local') : el('span', { class: 'mono', text: e.model }),
+      ...(e.build ? [el('div', {}, el('small', { class: 'muted', text: 'Build ' + e.build }))] : [])),
     el('td', {}, e.retirement ? el('div', {}, el('div', { text: e.retirement.effectiveOn || 'Effective date unknown' }),
       el('small', { class: 'muted', text: 'Recorded ' + when(e.retirement.recordedAt) })) : offeredText(e.offeredTo)),
     el('td', { class: 'muted', text: e.retirement?.note || e.note || '' }),
