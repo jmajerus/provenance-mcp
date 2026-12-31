@@ -190,6 +190,7 @@ The overlay and the client rules are seeded from data/overlay.json and
 data/clients.json on first start. After that the page owns them. A deploy
 does not replace saved models, notes, or system lists. Use *Export* to commit
 a copy back to the repo. Apps don't keep copies of the table; they query the
+service. Only iasp-build ships a saved table, for when it can't reach the
 service. Writes from a browser must come from the same origin.
 
 LAN peers are admitted directly. The public catalog is a separate hostname,

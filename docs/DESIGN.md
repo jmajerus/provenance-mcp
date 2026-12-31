@@ -44,11 +44,11 @@ Where this document and those differ, this document wins.
 | Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
 | Provenance editor | provenance-mcp, served | `POST /api/edit`: what a person changes on a document's provenance (their part, the agents' models, reasoning and switch, naming an unnamed agent, a reviewer), applied the same way for every app |
-| Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies |
+| Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies, except iasp-build's fallback |
 | Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
-| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/edit` (apps that let a person edit provenance), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28) |
+| Callers | iasp-mcp, iasp-build, CC | Call the service over the LAN: `/api/credit` (renderers and builds), `/api/stamp` and `/api/identify` (write servers), `/api/edit` (apps that let a person edit provenance), `/api/match-table` (pickers). No vendored tables or ported rules (John, 2026-11-28), except iasp-build's fallback (2026-12-29) |
 | Stamp policy and audit | each write server | What earns credit and which write domains exist. The app's own audit table, if it keeps one, is its system of record |
 | Nothing | read-only apps and servers behind the managed portal | They don't stamp, and they don't call the service |
 
@@ -742,7 +742,8 @@ It does not edit systems or providers; terminology-mcp's editor does.
 - Edits take effect at once: the served table merges the stored overlay, and
   `sources.overlay` = `{revision, source: "service"}`.
 - *Export* writes `overlay.json` for committing back to the repo.
-- Apps don't copy the table. They query the service live on the LAN.
+- Apps don't copy the table. They query the service live on the LAN. Only
+  iasp-build has a saved copy, as a fallback ("Conformance fixtures").
 - Credit templates are shown read-only. They change in `data/credit.json`
   and a deploy, because their wording affects every app and CC's frozen parse
   rules.
@@ -772,9 +773,11 @@ list, and the `modelSuggestions` freeze kind.
 
 The match table is a single JSON document, served by provenance-mcp at
 `GET /api/match-table`. Apps on the cluster query the service rather than
-keep copies (John, 2026-11-28). The service keeps a local cache file of the
-served table. The endpoint defaults to schema 1, which carries the full
-credit alias catalog in `overlay`. Schema 2 is available through
+keep copies (John, 2026-11-28). The exception is iasp-build: its builds ask the
+service for the credit line first, but it also ships a saved table as a fallback
+(John, 2026-12-29; see "Conformance fixtures"). The service keeps a local cache
+file of the served table. The endpoint defaults to schema 1, which carries the
+full credit alias catalog in `overlay`. Schema 2 is available through
 `GET /api/match-table?schema=2` and is the format published by the builder.
 
 ```json
@@ -898,8 +901,9 @@ recorded when the system offers them. An app can provide its own override.
   [data/makers.json](../data/makers.json), [data/overlay.json](../data/overlay.json),
   [data/credit.json](../data/credit.json) and [data/clients.json](../data/clients.json).
   The census `asOf` must equal the snapshot date.
-- **Consumers** don't vendor the table. They query the service, which serves
-  the committed table merged with live systems and the database's overlay.
+- **Consumers** don't vendor the table, except iasp-build for its fallback.
+  They query the service, which serves the committed table merged with live
+  systems and the database's overlay.
 - **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
 - **Concept Clusters' pickers** read `GET /api/match-table` at run time.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
@@ -929,8 +933,12 @@ disagrees with a fixture, the fixture wins, and the prose gets fixed.
 | `stamp.json` | client identity from frames, Claude-family rule, unidentified contributor, `creditWorthy` gating | no (JS only) |
 
 The service's TypeScript rules run every file in `npm test`. The fixtures
-are the specification of the rules. iasp-build no longer ports them: builds
-call `/api/credit` (John, 2026-11-28), so there is one implementation.
+are the specification of the rules. iasp-build's builds call `/api/credit`
+first. It also keeps a Python port of the rules and a saved match table, because
+it is published on PyPI for people who don't run this service (John,
+2026-12-29). A build uses them when the service gives no usable answer, when
+`PROVENANCE_BASE=off`, or when a project pins its own table. iasp-build runs its
+own copy of these fixtures against the port.
 
 Fixture set 1 (2026-11-27) has every file except `stamp.json`. That file, and
 the Claude-family collapse and reasoning suffixes in credit lines, wait on
@@ -1053,6 +1061,7 @@ census makes a sync due at once.
 | 2026-11-29 | A generative-systems provider joins a models.dev id only through `crosswalk`, including pairs whose strings match. The originator census in `data/makers.json` is a judgment for one models.dev snapshot: `asOf` must match the snapshot date. A provider is omitted only when its rows are not that company's own models. |
 | 2026-12-29 | Models follow models.dev daily instead of waiting for a rebuilt snapshot. The census is reviewed when a new company appears, not for every snapshot. Retirement and curated lists stay manual. (John) |
 | 2026-12-29 | Model choices are counted where they are made, in the editor. Tracking usage through saves, edits and deletes was rejected: that belongs to the app that holds the document. (John) |
+| 2026-12-29 | iasp-build keeps its Python port and a saved match table as a fallback, for people who install it without this service. Builds still ask `/api/credit` first. Supersedes the iasp-build part of "No copies" (2026-11-28). (John) |
 
 ## Open questions
 
