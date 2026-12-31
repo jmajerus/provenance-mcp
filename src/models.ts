@@ -284,14 +284,20 @@ function renamedModels(state: ModelSyncState, live: readonly OverlayEntry[], row
   for (const e of live) if (e.model) labels.set(e.model.toLowerCase(), [...(labels.get(e.model.toLowerCase()) ?? []), e.label]);
   return [...labels].flatMap(([id, known]): Attention[] => {
     const row = rows.get(id);
-    if (!row || known.some(label => isLabelOf(label, row.name))) return [];
-    // A label may be shorter than the name on purpose ("Codex 5.3"). Other numbers mean another version, which
-    // also catches a change made before changes were recorded.
+    if (!row) return [];
+    const { version, build } = splitBuild(row.name);
     const from = noted.get(id);
-    if (from === undefined && known.some(label => numbers(label) === numbers(splitBuild(row.name).version))) return [];
-    return [{ key: `renamed:${row.id}:${loose(row.name)}`, kind: 'renamed', label: known[0], model: row.id,
-      detail: `models.dev now calls this ID “${row.name}”${from ? `, before “${from}”` : ''}. If it is another version, credits for `
-        + `“${known[0]}” now point to it.` }];
+    // A label for another build is wrong whatever the other labels say. The others share one notice, and one label
+    // that fits is enough: a label may be shorter than the name on purpose ("Codex 5.3"). Other numbers mean another
+    // version, which also catches a change made before changes were recorded.
+    const otherBuild = known.filter(label => ![null, build].includes(splitBuild(label).build));
+    const rest = known.filter(label => !otherBuild.includes(label));
+    const fits = rest.some(label => isLabelOf(label, row.name)) || (from === undefined && rest.some(label => numbers(splitBuild(label).version) === numbers(version)));
+    const key = `renamed:${row.id}:${loose(row.name)}`;
+    return [...(fits ? [] : rest.slice(0, 1).map(label => ({ key, label }))), ...otherBuild.map(label => ({ key: `${key}:${loose(label)}`, label }))]
+      .map(({ key, label }) => ({ key, kind: 'renamed', label, model: row.id,
+        detail: `models.dev now calls this ID “${row.name}”${from ? `, before “${from}”` : ''}. If it is another version or build, credits for `
+          + `“${label}” now point to it.` }));
   });
 }
 

@@ -308,6 +308,20 @@ test('an id that moves to another build is no notice for a version’s label, bu
   assert.deepEqual(await name('0105', '9.1'), [['renamed', 'GPT-9 Flash'], ['renamed', 'GPT-9 Pro 1017']]);
 });
 
+test('a label that names another build is pointed out beside labels that still fit, which are not', async () => {
+  const { store, sync } = await setup(['GPT-9 Pro 1017', 'GPT-9 Pro 0731', 'Cursor Pro 9', 'Pro 9 1214']
+    .map(label => entry(label, 'openai/gpt-9-pro', [])));
+  const catalog = upstream();
+  catalog.openai.models['gpt-9-pro'] = chat('GPT-9 Pro 1214');
+  serve(catalog);
+  await sync.sync();
+  const notices = async () => (await sync.attention()).filter(a => a.kind === 'renamed');
+  const [first, ...rest] = await notices();
+  assert.deepEqual([first.label, ...rest.map(a => a.label)], ['GPT-9 Pro 1017', 'GPT-9 Pro 0731']);
+  await store.dismissModelNotice(first.key);
+  assert.deepEqual((await notices()).map(a => a.label), ['GPT-9 Pro 0731'], 'each has its own notice');
+});
+
 test('a hand-added build is not pointed out when its version has an id', async () => {
   const { sync } = await setup([entry('GPT-6 Sol 1017', null, []), entry('Nova 8 1017', null, []), entry('Nova 7', null, [])]);
   const catalog = upstream();
