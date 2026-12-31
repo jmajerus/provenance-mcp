@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { MakerCrosswalk, MatchTable, TableModel, TableSystem } from './rules/table.js';
 import { N } from './rules/table.js';
+import { splitBuild } from './builds.js';
 import { isOffered } from './offers.js';
 import type { Follower } from './follow.js';
 import { modelKey, type ModelRetirement, type OverlayEntry, type OverlayInput, type Store } from './store.js';
@@ -62,6 +63,10 @@ const bareId = (id: string) => id.slice(id.indexOf('/') + 1).toLowerCase();
  * ("GLM 5.3 Highspeed", "GLM-5.3-Highspeed"). Only the sync uses it: credits are matched with N.
  */
 const loose = (name: string) => N(name).replace(/ \(latest\)$/, '').replace(/[ -]/g, '');
+/** The loose name without a build, or null for a label that names a build: that one means this build only. */
+const looseVersion = (label: string) => (splitBuild(label).build ? null : loose(label));
+/** Whether a label is a models.dev name, or its version when the label names no build. */
+const isLabelOf = (label: string, name: string) => loose(label) === loose(name) || looseVersion(label) === loose(splitBuild(name).version);
 /** The numbers in a name. They tell versions apart, where other words may be left out of a label on purpose. */
 const numbers = (name: string) => (name.match(/\d+(?:\.\d+)*/g) ?? []).sort().join(' ');
 const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -145,11 +150,18 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
   const upgrades: ModelSyncPlan['upgrades'] = [];
   const clashes: ModelSyncStatus['clashes'] = [];
   const added: ModelSyncStatus['added'] = [];
-  for (const { id, name, maker } of candidates) {
+  // Builds last, and the last id first, so that several builds of a new version add one entry, for the newest.
+  const isBuild = (c: Candidate) => splitBuild(c.name).build !== null;
+  const ordered = [...candidates.filter(c => !isBuild(c)), ...candidates.filter(isBuild).reverse()];
+  for (const { id, name, maker } of ordered) {
     if (used.has(id.toLowerCase()) || declined.has(id.toLowerCase())) continue;
     // Entries that share a local id are names of one model, so they are linked together. An entry that has the
     // name but another local id is left for a person.
-    const named = byName.get(loose(name)) ?? [];
+    const { version, build } = splitBuild(name);
+    const exact = byName.get(loose(name)) ?? [];
+    const named = exact.length || !build ? exact : byName.get(loose(version)) ?? [];
+    // Another build of a version the catalog has is not news.
+    if (build && !exact.length && named.some(e => (e.model || linked.has(e.id)) && !state.retirements.has(modelKey(e)))) continue;
     const sameId = (e: OverlayEntry) => e.localModel?.toLowerCase() === bareId(id);
     const same = [...named, ...state.entries.filter(e => !e.model && sameId(e) && !named.includes(e))];
     if (same.length) {
@@ -162,19 +174,19 @@ export function planModelSync(raw: unknown, base: MatchTable, systems: readonly 
       }
       continue;
     }
-    const entry = { id: -1, label: name, model: id, local: false, updatedAt: at, note: null,
+    const entry = { id: -1, label: version, model: id, local: false, updatedAt: at, note: null,
       systems: ownSystems(maker, systems, base.crosswalk ?? [], state.curated) };
     const { id: _id, updatedAt: _updatedAt, ...input } = entry;
     nameEntry(entry);
     additions.push(input);
-    added.push({ label: name, model: id, at });
+    added.push({ label: version, model: id, at });
   }
 
   const before = new Map(previous.map(m => [m.id.toLowerCase(), m.name]));
   const noted = new Map((state.status.renamed ?? []).map(r => [r.model.toLowerCase(), r.from]));
   const renamed = models.filter(m => used.has(m.id.toLowerCase())).flatMap(m => {
     const from = noted.get(m.id.toLowerCase()) ?? before.get(m.id.toLowerCase());
-    return from && loose(from) !== loose(m.name) ? [{ model: m.id, from }] : [];
+    return from && loose(splitBuild(from).version) !== loose(splitBuild(m.name).version) ? [{ model: m.id, from }] : [];
   });
 
   // A company is new when it has its own models.dev list or is a known vendor, so one-off fine-tuners stay out.
@@ -231,19 +243,23 @@ export interface Attention { key: string; kind: 'delisted' | 'company' | 'offer'
 /**
  * Local entries whose name or local id models.dev has only in rows the sync doesn't link: resellers' copies, a
  * company outside the census, or a maker's own row that isn't a candidate, such as a deprecated model. Names that
- * move from one model to the next are left out. One notice for each entry, however many rows there are.
+ * move from one model to the next are left out, and so are entries for a build of a version that has an id.
+ * One notice for each entry, however many rows there are.
  */
 function uncertainMatches(state: ModelSyncState, live: readonly OverlayEntry[], models: readonly TableModel[]): Attention[] {
   const reported = new Set(state.status.clashes.flatMap(c => c.entry ? [N(c.entry)] : []));
   const declined = new Set(state.declined);
-  const local = live.filter(e => e.local && !e.model && !reported.has(N(e.label)));
+  const versions = new Set(live.flatMap(e => e.model ? looseVersion(e.label) ?? [] : []));
+  const local = live.filter(e => e.local && !e.model && !reported.has(N(e.label))
+    && !(splitBuild(e.label).build && versions.has(loose(splitBuild(e.label).version))));
   if (!local.length) return [];
   const listing = models.filter(m => !m.delisted && !isMovingAlias(m.id, m.name)
     && !declined.has(m.id.toLowerCase()) && !declined.has((m.canonical ?? '').toLowerCase()))
-    .map(row => ({ row, name: loose(row.name), id: bareId(row.id) }));
+    .map(row => ({ row, name: loose(row.name), version: loose(splitBuild(row.name).version), id: bareId(row.id) }));
   return local.flatMap((e): Attention[] => {
     const name = loose(e.label);
-    const found = listing.filter(m => m.name === name || m.id === e.localModel?.toLowerCase()).map(m => m.row);
+    const version = looseVersion(e.label);
+    const found = listing.filter(m => m.name === name || m.version === version || m.id === e.localModel?.toLowerCase()).map(m => m.row);
     if (!found.length) return [];
     const counts = new Map<string, number>();
     for (const m of found) counts.set(m.canonical ?? m.id, (counts.get(m.canonical ?? m.id) ?? 0) + 1);
@@ -258,21 +274,30 @@ function uncertainMatches(state: ModelSyncState, live: readonly OverlayEntry[], 
   });
 }
 
-/** Models whose id models.dev now gives another name. A maker may have moved the id to a newer version. */
+/**
+ * Models whose id models.dev now gives another name. A maker may have moved the id to a newer version. A new build
+ * of the same version is reported only for a label that names another build.
+ */
 function renamedModels(state: ModelSyncState, live: readonly OverlayEntry[], rows: ReadonlyMap<string, TableModel>): Attention[] {
   const noted = new Map((state.status.renamed ?? []).map(r => [r.model.toLowerCase(), r.from]));
   const labels = new Map<string, string[]>();
   for (const e of live) if (e.model) labels.set(e.model.toLowerCase(), [...(labels.get(e.model.toLowerCase()) ?? []), e.label]);
-  return [...labels].flatMap(([id, names]): Attention[] => {
+  return [...labels].flatMap(([id, known]): Attention[] => {
     const row = rows.get(id);
-    if (!row || names.some(label => loose(label) === loose(row.name))) return [];
-    // A label may be shorter than the name on purpose ("Codex 5.3"). Other numbers mean another version, which
-    // also catches a change made before changes were recorded.
+    if (!row) return [];
+    const { version, build } = splitBuild(row.name);
     const from = noted.get(id);
-    if (from === undefined && names.some(label => numbers(label) === numbers(row.name))) return [];
-    return [{ key: `renamed:${row.id}:${loose(row.name)}`, kind: 'renamed', label: names[0], model: row.id,
-      detail: `models.dev now calls this ID “${row.name}”${from ? `, before “${from}”` : ''}. If it is another version, credits for `
-        + `“${names[0]}” now point to it.` }];
+    // A label for another build is wrong whatever the other labels say. The others share one notice, and one label
+    // that fits is enough: a label may be shorter than the name on purpose ("Codex 5.3"). Other numbers mean another
+    // version, which also catches a change made before changes were recorded.
+    const otherBuild = known.filter(label => ![null, build].includes(splitBuild(label).build));
+    const rest = known.filter(label => !otherBuild.includes(label));
+    const fits = rest.some(label => isLabelOf(label, row.name)) || (from === undefined && rest.some(label => numbers(splitBuild(label).version) === numbers(version)));
+    const key = `renamed:${row.id}:${loose(row.name)}`;
+    return [...(fits ? [] : rest.slice(0, 1).map(label => ({ key, label }))), ...otherBuild.map(label => ({ key: `${key}:${loose(label)}`, label }))]
+      .map(({ key, label }) => ({ key, kind: 'renamed', label, model: row.id,
+        detail: `models.dev now calls this ID “${row.name}”${from ? `, before “${from}”` : ''}. If it is another version or build, credits for `
+          + `“${label}” now point to it.` }));
   });
 }
 

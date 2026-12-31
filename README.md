@@ -263,6 +263,8 @@ or deploy is needed for a new model:
   Status tab asks you.
 - When models.dev gives an ID in your catalog another name, the Status tab says so.
   Some companies move an ID to a newer version.
+- A build date at the end of a name, such as the 1214 in "DeepSeek V4.1 Flash 1214",
+  is only shown beside the entry. A new build adds no entry and causes no notice.
 - A model you delete is not added again.
 
 If a download fails or looks incomplete, the last good copy stays and the

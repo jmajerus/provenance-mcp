@@ -31,7 +31,9 @@ beforeEach(() => {
 });
 
 before(async () => {
+  // A reused connection that idled past the server's 5 seconds, as on a busy machine, fails the next request.
   fake = createServer(async (req, res) => {
+    res.setHeader('connection', 'close');
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
     if (down) { res.statusCode = 503; return res.end('{}'); }

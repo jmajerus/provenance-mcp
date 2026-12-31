@@ -1,4 +1,5 @@
 import { PUBLIC_HOST } from './access.js';
+import { currentBuild } from './builds.js';
 import { N, type ClientFingerprint, type ModelAlias, type Table } from './rules/table.js';
 
 /**
@@ -149,9 +150,10 @@ export function publicPage(table: Table, options: PublicPageOptions): string {
     const offered = offers.get(N(alias.label)) ?? [];
     const maker = makerOfAlias(table, alias);
     const id = alias.model ?? (alias.localModel ? alias.localModel : null);
+    const build = alias.model && !alias.retirement ? currentBuild(alias.label, table.modelsById.get(alias.model.toLowerCase())?.name) : null;
     const when = alias.retirement?.effectiveOn ?? alias.retirement?.recordedAt?.slice(0, 10) ?? '';
     return `<tr>
-      <td><strong>${esc(alias.label)}</strong>${alias.local ? ' <span class="badge">Local</span>' : ''}</td>
+      <td><strong>${esc(alias.label)}</strong>${alias.local ? ' <span class="badge">Local</span>' : ''}${build ? `<div class="s">Build ${esc(build)}</div>` : ''}</td>
       <td><code>${esc(id ?? '—')}</code>${maker ? `<div class="s">${esc(maker.label)}</div>` : ''}</td>
       <td>${offered.length ? esc(offered.join(', ')) : '<span class="s">Credit alias only</span>'}</td>
       <td>${alias.retirement ? `<span class="badge warning">Retired${when ? ` ${esc(when)}` : ''}</span>` : deprecated(alias) ? '<span class="badge warning">Deprecated</span>' : '<span class="badge up">Current</span>'}</td>
