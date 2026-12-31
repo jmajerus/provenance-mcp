@@ -44,7 +44,7 @@ Where this document and those differ, this document wins.
 | Provenance service | provenance-mcp, on the LAN | `POST /api/stamp`: client identification, model resolution, contributor upsert, collaboration, credit line. Write servers call it from their own tool handlers. Its rules (`src/rules/`) pass the conformance fixtures. |
 | Central editor | provenance-mcp | Model overlay, credit templates, sightings review |
 | Provenance editor | provenance-mcp, served | `POST /api/edit`: what a person changes on a document's provenance (their part, the agents' models, reasoning and switch, naming an unnamed agent, a reviewer), applied the same way for every app |
-| Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies |
+| Match table | provenance-mcp, served | Versioned JSON: the models.dev snapshot, the originator census and crosswalk taken with that snapshot, credit templates, and fallback systems, plus live systems, the database's overlay and client rules, and infrastructure from `data/clients.json`. Apps query the service; they don't keep copies, except iasp-build's fallback |
 | Storage | the cluster's Postgres (`provenance` database on postgresql.localdomain) | Sightings, stamps, probes, the model overlay, follower state |
 | Conformance fixtures | provenance-mcp `conformance/` | Normative input → output cases that every implementation must pass |
 | Sightings queue, check-ins | provenance-mcp service | Unknown client names from unidentified stamps, from `initialize` check-ins and from probes |
@@ -742,7 +742,8 @@ It does not edit systems or providers; terminology-mcp's editor does.
 - Edits take effect at once: the served table merges the stored overlay, and
   `sources.overlay` = `{revision, source: "service"}`.
 - *Export* writes `overlay.json` for committing back to the repo.
-- Apps don't copy the table. They query the service live on the LAN.
+- Apps don't copy the table. They query the service live on the LAN. Only
+  iasp-build has a saved copy, as a fallback ("Conformance fixtures").
 - Credit templates are shown read-only. They change in `data/credit.json`
   and a deploy, because their wording affects every app and CC's frozen parse
   rules.
@@ -772,9 +773,11 @@ list, and the `modelSuggestions` freeze kind.
 
 The match table is a single JSON document, served by provenance-mcp at
 `GET /api/match-table`. Apps on the cluster query the service rather than
-keep copies (John, 2026-11-28). The service keeps a local cache file of the
-served table. The endpoint defaults to schema 1, which carries the full
-credit alias catalog in `overlay`. Schema 2 is available through
+keep copies (John, 2026-11-28). The exception is iasp-build: its builds ask the
+service for the credit line first, but it also ships a saved table as a fallback
+(John, 2026-12-29; see "Conformance fixtures"). The service keeps a local cache
+file of the served table. The endpoint defaults to schema 1, which carries the
+full credit alias catalog in `overlay`. Schema 2 is available through
 `GET /api/match-table?schema=2` and is the format published by the builder.
 
 ```json
@@ -898,8 +901,9 @@ recorded when the system offers them. An app can provide its own override.
   [data/makers.json](../data/makers.json), [data/overlay.json](../data/overlay.json),
   [data/credit.json](../data/credit.json) and [data/clients.json](../data/clients.json).
   The census `asOf` must equal the snapshot date.
-- **Consumers** don't vendor the table. They query the service, which serves
-  the committed table merged with live systems and the database's overlay.
+- **Consumers** don't vendor the table, except iasp-build for its fallback.
+  They query the service, which serves the committed table merged with live
+  systems and the database's overlay.
 - **Picker consumers** read `GET /api/match-table?schema=2` for system offers.
 - **Concept Clusters' pickers** read `GET /api/match-table` at run time.
 - **The overlay** was seeded from CC's picker list in revision 1: 36 mapped
